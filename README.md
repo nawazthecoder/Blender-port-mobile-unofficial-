@@ -4,14 +4,16 @@ Android ARM64 port of the official **Blender 5.3.0 stable** source, using the
 unofficial simfeo Android backend and the phone controls/fixes developed here.
 Not affiliated with the Blender Foundation.
 
-**Status: experimental Android port, revision 16 (5.3.0-android.16).** Full
-native ARM64 compilation, regression tests, APK packaging, dependency audit and
-update-signature checks passed in [CI run 43699738130](https://github.com/nawazthecoder/Blender-port-mobile-unofficial-/actions/runs/43699738130).
-Revision 15 resolved the reported destroyed-mutex startup failure on the user's
-phone. Revision 16 fixes Vulkan texture-pool memory-type compatibility and
-reduces allocation pressure; Shading stability on physical Android hardware
-remains unverified. See [graphics stability](docs/GRAPHICS_STABILITY.md) for the
-fixes and test limits. This is not a production-stable Android release.
+**Status: experimental Android port, revision 17 source (5.3.0-android.17).**
+Revision 16 passed native build, package and update-certificate checks in
+[CI run 43699738130](https://github.com/nawazthecoder/Blender-port-mobile-unofficial-/actions/runs/43699738130), but a phone retest reported a Shading hang.
+Revision 17 enters shader workspaces in Solid mode on Mali and low-memory
+Android devices, disables automatic node previews and the viewport compositor,
+and adds a restart notice for confirmed Vulkan frame-acquisition device loss.
+Material editing and manually selected Material Preview remain available.
+The host-side policy/guard regression passes; a full native rebuild and phone
+retest are pending. See [graphics stability](docs/GRAPHICS_STABILITY.md).
+This is not a production-stable Android release.
 
 The new source lock uses official tag `v5.3.0`, commit
 `02f0899d78e374b63e7181d9061e1f7ab03419cc`. Blender's release/file-format metadata
@@ -38,8 +40,8 @@ Use **Actions → Build Blender 5.3.0 Full Android Editor**. The workflow checks
 the locked stable commit, validates/applies the patch, fetches pinned host and
 Android libraries, builds the new Android dependencies, then compiles the full
 native editor. Download `blender-5.3.0-android-full-arm64` only from a successful
-run. The previously validated revision 16 CI artifact expired on 29 November
-2026; a fresh successful build is required for a new download. Build logs and
+run. The revision 16 APK remains an experimental release; a fresh successful build
+is required for a revision 17 APK. Build logs and
 dependency/compiler progress are preserved after failures. The main-branch build
 may need the existing development signing identity restored from its original
 build context; the certificate check must remain enabled.
@@ -60,8 +62,8 @@ Linux x86-64 build host. The generated APK targets Android ARM64.
 
 ## Installation and verification
 
-The package stays **Blender Android** (`org.blender.androidport`). Revision 16
-uses versionCode **5030016** and versionName **5.3.0-android.16**. CI checks the
+The package stays **Blender Android** (`org.blender.androidport`). Revision 17
+uses versionCode **5030017** and versionName **5.3.0-android.17**. CI checks the
 same signing certificate as revisions 9–12, so an unrelated key cannot silently
 produce an incompatible update. Save projects before installing an update.
 

@@ -1,5 +1,36 @@
 # Android graphics stability
 
+## Revision 17 — lightweight Shading entry and device loss
+
+A revision 16 ANR trace records an input-dispatch timeout (10 seconds) and a
+native thread waiting on a condition variable. The corresponding exit report
+records a swipe-up cleanup, not a low-memory kill. The stripped native binary's
+build ID matches, but the waiting function cannot be reliably identified. A
+separate subsequent session logged `VK_ERROR_DEVICE_LOST` during submission,
+timeline waiting and frame acquisition. These observations do not establish
+that the two incidents shared a root cause. Raw device logs are not published.
+
+On Android with up to 4 GiB reported physical RAM, unknown RAM or a Mali
+renderer, revision 17 detects a shader-node editor in the entering workspace
+and selects Solid instead of Material Preview/Rendered, turns off viewport
+compositing and disables live shader-node preview overlays before screen
+activation. It does not change materials, scene data or unrelated workspaces.
+Users can still select Material Preview or Rendered manually after entry; this
+may still hang or lose the device. The entry policy is not a universal guard
+for opening files already in a shader workspace.
+
+Actual `VK_ERROR_DEVICE_LOST` from timeline waiting now latches device loss.
+After frame acquisition reports device loss, GHOST avoids retrying acquisition
+on that context and requests a one-shot Android UI restart notice. This is not
+in-process Vulkan recovery and cannot guarantee responsiveness if the driver
+or another native thread is stuck before returning an error.
+
+The host fixture compiles the actual workspace policy and timeline-wait methods
+with CPU doubles, and checks the acquisition and notification wiring. It passes
+on the prepared revision 16 source plus patch 0019. Native Android compilation,
+APK audit, signing and physical-device Shading tests are pending. The package
+identity and certificate check are unchanged.
+
 ## Revision 15 — submission waiter lifetime
 
 The supplied revision 14 startup log ends with `FORTIFY: pthread_mutex_lock

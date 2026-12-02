@@ -67,6 +67,8 @@ jobs:
           df -h .
       - name: Check native add-on dependency collection
         run: python3 user-repo/tests/native_library_collection_smoke.py blender-source
+      - name: Check Android Shading compatibility and device loss
+        run: python3 user-repo/tests/android_shading_compat_smoke.py blender-source
       - name: Check virtual mouse touch sequences
         run: python3 user-repo/tests/android_virtual_mouse_smoke.py blender-source
       - uses: android-actions/setup-android@v4
@@ -193,7 +195,8 @@ jobs:
           from pathlib import Path
           identity = Path('artifacts/apk-identity.txt').read_text()
           assert "package: name='org.blender.androidport'" in identity, identity[:500]
-          assert "versionCode='5030016'" in identity, identity[:500]
+          assert "versionCode='5030017'" in identity, identity[:500]
+          assert "versionName='5.3.0-android.17'" in identity, identity[:500]
           assert "application-label:'Blender Android'" in identity, identity[:500]
           PYCODE
           "$ANDROID_HOME/build-tools/35.0.1/apksigner" verify --print-certs artifacts/blender-5.3.0-android-full.apk > artifacts/signing-certificate.txt

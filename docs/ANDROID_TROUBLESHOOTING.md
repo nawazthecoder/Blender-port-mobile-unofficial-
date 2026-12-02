@@ -1,5 +1,21 @@
 # Android graphics and texture painting
 
+## Shading becomes unresponsive instead of exiting
+
+Revision 16's latest ANR trace identifies input dispatch timing out; the exit
+report for that process is swipe-up cleanup rather than a low-memory kill.
+Another session reports Vulkan device loss. The precise native wait is not
+symbolized. Revision 17 is a targeted mitigation, not a verified driver fix.
+
+Once a validated revision 17 APK is available, save your work and open Shading
+with the default cube. On low-memory or Mali devices the viewport should open
+in Solid, with shader nodes editable and live thumbnail previews off. You can
+explicitly enable Material Preview, but do so only after saving: it may still
+trigger the driver failure. A confirmed device loss during acquisition should
+show an Android restart notice; restart the app rather than wait for rendering
+to recover. If a freeze remains, reopen and collect the latest startup,
+previous-session and exit files (including trace if supplied).
+
 ## Destroyed-mutex error shortly after launch
 
 Revision 15 fixes a duplicate Vulkan submission-completion notification found

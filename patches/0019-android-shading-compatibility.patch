@@ -1,0 +1,252 @@
+diff --git a/build_files/android/apk/app/build.gradle b/build_files/android/apk/app/build.gradle
+index 578a274..597839e 100644
+--- a/build_files/android/apk/app/build.gradle
++++ b/build_files/android/apk/app/build.gradle
+@@ -24,8 +24,8 @@ android {
+     applicationId 'org.blender.androidport'
+     minSdk 31
+     targetSdk 34
+-    versionCode 5030016
+-    versionName '5.3.0-android.16'
++    versionCode 5030017
++    versionName '5.3.0-android.17'
+     ndk { abiFilters 'arm64-v8a' }
+   }
+ 
+diff --git a/build_files/android/apk/app/src/main/java/org/blender/blender/BlenderActivity.java b/build_files/android/apk/app/src/main/java/org/blender/blender/BlenderActivity.java
+index f09c614..2fdcd60 100644
+--- a/build_files/android/apk/app/src/main/java/org/blender/blender/BlenderActivity.java
++++ b/build_files/android/apk/app/src/main/java/org/blender/blender/BlenderActivity.java
+@@ -4,6 +4,7 @@
+ 
+ package org.blender.blender;
+ 
++import android.app.AlertDialog;
+ import android.app.NativeActivity;
+ import android.app.ActivityManager;
+ import android.app.ApplicationExitInfo;
+@@ -661,6 +662,24 @@ public class BlenderActivity extends NativeActivity {
+     }
+   }
+ 
++  private boolean gpuLossReported = false;
++
++  /** Report a terminal graphics error on Android's UI thread, independent of Blender drawing. */
++  public void reportGpuDeviceLost() {
++    runOnUiThread(() -> {
++      if (gpuLossReported || isFinishing() || isDestroyed()) {
++        return;
++      }
++      gpuLossReported = true;
++      new AlertDialog.Builder(this)
++          .setTitle("Graphics device stopped")
++          .setMessage("The Vulkan GPU stopped responding. Restart Blender to recover its display. "
++              + "Unsaved changes may be lost.")
++          .setPositiveButton("OK", null)
++          .show();
++    });
++  }
++
+   private void announceLogPath() {
+     final String message = (logPath != null) ? "Log: " + logPath :
+                                                "No writable location for the log";
+diff --git a/build_files/android/apk/package.sh b/build_files/android/apk/package.sh
+index 2c36137..ce339cc 100755
+--- a/build_files/android/apk/package.sh
++++ b/build_files/android/apk/package.sh
+@@ -382,7 +382,7 @@ fi
+   "$STAGE/rescompiled/res.zip" \
+   -A "$ASSETS" -0 zip \
+   --min-sdk-version "$ANDROID_API" --target-sdk-version "$ANDROID_TARGET_API" \
+-  --version-code 5030016 --version-name "5.3.0-android.16"
++  --version-code 5030017 --version-name "5.3.0-android.17"
+ 
+ echo "[apk] assembling"
+ cp "$STAGE/base.apk" "$OUT"
+diff --git a/intern/ghost/GHOST_AndroidEventLoop.hh b/intern/ghost/GHOST_AndroidEventLoop.hh
+index 19e5127..4d19ece 100644
+--- a/intern/ghost/GHOST_AndroidEventLoop.hh
++++ b/intern/ghost/GHOST_AndroidEventLoop.hh
+@@ -8,4 +8,6 @@
+  * Android loop processes that source before the next Blender iteration. Timers bound this wait. */
+ void GHOST_android_wait_for_events(int32_t timeout_us);
+ bool GHOST_android_is_drawable();
++/* Called by the native app thread after confirmed frame acquisition device loss. */
++void GHOST_android_report_gpu_loss();
+ #endif
+diff --git a/intern/ghost/intern/GHOST_ContextVK.cc b/intern/ghost/intern/GHOST_ContextVK.cc
+index 272ba09..22951af 100644
+--- a/intern/ghost/intern/GHOST_ContextVK.cc
++++ b/intern/ghost/intern/GHOST_ContextVK.cc
+@@ -36,6 +36,7 @@
+ #include "GHOST_Types.hh"
+ 
+ #ifdef __ANDROID__
++#  include "GHOST_AndroidEventLoop.hh"
+ #  include "GHOST_AndroidMemoryTier.hh"
+ #  include <android/log.h>
+ #endif
+@@ -1075,6 +1076,12 @@ GHOST_ContextVK::~GHOST_ContextVK()
+ 
+ GHOST_TSuccess GHOST_ContextVK::swapBufferAcquire()
+ {
++#ifdef __ANDROID__
++  /* A lost Vulkan device cannot acquire again. Do not repeatedly enter the driver. */
++  if (last_acquire_result_ == VK_ERROR_DEVICE_LOST) {
++    return GHOST_kFailure;
++  }
++#endif
+   if (acquired_swapchain_image_index_.has_value()) {
+     assert(false);
+     return GHOST_kFailure;
+@@ -1100,6 +1107,9 @@ GHOST_TSuccess GHOST_ContextVK::swapBufferAcquire()
+     }
+     last_acquire_result_ = result;
+ #ifdef __ANDROID__
++    if (result == VK_ERROR_DEVICE_LOST) {
++      GHOST_android_report_gpu_loss();
++    }
+     if (result == VK_ERROR_SURFACE_LOST_KHR || result == VK_ERROR_OUT_OF_DATE_KHR) {
+       android_surface_dirty_ = true;
+     }
+diff --git a/intern/ghost/intern/GHOST_SystemAndroid.cc b/intern/ghost/intern/GHOST_SystemAndroid.cc
+index f146a16..f1cddf3 100644
+--- a/intern/ghost/intern/GHOST_SystemAndroid.cc
++++ b/intern/ghost/intern/GHOST_SystemAndroid.cc
+@@ -9,6 +9,7 @@
+ #include "GHOST_SystemAndroid.hh"
+ #include "GHOST_WindowAndroid.hh"
+ 
++#include "GHOST_AndroidEventLoop.hh"
+ #include "GHOST_AndroidMemoryTier.hh"
+ 
+ #include "GHOST_ContextVK.hh"
+@@ -1192,6 +1193,11 @@ static GHOST_TSuccess android_call_activity_void(android_app *app, const char *m
+   return GHOST_kSuccess;
+ }
+ 
++void GHOST_android_report_gpu_loss()
++{
++  android_call_activity_void(g_android_app, "reportGpuDeviceLost");
++}
++
+ static bool android_call_activity_bool_string(android_app *app,
+                                               const char *method,
+                                               const char *argument)
+diff --git a/source/blender/editors/screen/workspace_edit.cc b/source/blender/editors/screen/workspace_edit.cc
+index 796c68d..f08872b 100644
+--- a/source/blender/editors/screen/workspace_edit.cc
++++ b/source/blender/editors/screen/workspace_edit.cc
+@@ -33,6 +33,15 @@
+ #include "DNA_windowmanager_types.h"
+ #include "DNA_workspace_types.h"
+ 
++#ifdef __ANDROID__
++#  include <cstdint>
++#  include <cstdio>
++#  include <unistd.h>
++#  include "DNA_space_types.h"
++#  include "DNA_view3d_types.h"
++#  include "GPU_platform.hh"
++#endif
++
+ #include "ED_datafiles.h"
+ #include "ED_object.hh"
+ #include "ED_screen.hh"
+@@ -179,6 +188,62 @@ static WorkSpaceLayout *workspace_change_get_new_layout(Main *bmain,
+       bmain, workspace_new, layout_new, layout_old, win);
+ }
+ 
++#ifdef __ANDROID__
++/* Enter shader workspaces in an inexpensive mode on memory-constrained and Mali devices.
++ * Do not change material data or prevent the user explicitly selecting preview afterwards. */
++static bool android_shading_compatibility_required(const char *renderer, uint64_t memory_bytes)
++{
++  return memory_bytes == 0 || memory_bytes <= (4ull << 30) ||
++         (renderer && (std::strstr(renderer, "Mali") || std::strstr(renderer, "mali")));
++}
++
++static bool android_shading_compatibility_apply(bScreen &screen)
++{
++  bool has_shader_editor = false;
++  for (ScrArea &area : screen.areabase) {
++    if (area.spacetype == SPACE_NODE) {
++      const SpaceNode *snode = area.spacedata.first_as<SpaceNode>();
++      if (snode && STREQ(snode->tree_idname, "ShaderNodeTree")) {
++        has_shader_editor = true;
++        break;
++      }
++    }
++  }
++  if (!has_shader_editor) {
++    return false;
++  }
++
++  bool changed = false;
++  for (ScrArea &area : screen.areabase) {
++    if (area.spacetype == SPACE_VIEW3D) {
++      View3D *v3d = area.spacedata.first_as<View3D>();
++      if (!v3d) {
++        continue;
++      }
++      if (v3d->shading.type == OB_MATERIAL || v3d->shading.type == OB_RENDER) {
++        v3d->shading.type = OB_SOLID;
++        v3d->shading.prev_type = OB_SOLID;
++        changed = true;
++      }
++      if (v3d->shading.use_compositor != V3D_SHADING_USE_COMPOSITOR_DISABLED) {
++        v3d->shading.use_compositor = V3D_SHADING_USE_COMPOSITOR_DISABLED;
++        changed = true;
++      }
++    }
++    else if (area.spacetype == SPACE_NODE) {
++      SpaceNode *snode = area.spacedata.first_as<SpaceNode>();
++      if (snode && STREQ(snode->tree_idname, "ShaderNodeTree") &&
++          (snode->overlay.flag & SN_OVERLAY_SHOW_PREVIEWS))
++      {
++        snode->overlay.flag &= ~SN_OVERLAY_SHOW_PREVIEWS;
++        changed = true;
++      }
++    }
++  }
++  return changed;
++}
++#endif
++
+ bool ED_workspace_change(WorkSpace *workspace_new, bContext *C, wmWindowManager *wm, wmWindow *win)
+ {
+   Main *bmain = CTX_data_main(C);
+@@ -202,6 +267,19 @@ bool ED_workspace_change(WorkSpace *workspace_new, bContext *C, wmWindowManager
+     return false;
+   }
+ 
++#ifdef __ANDROID__
++  const long pages = sysconf(_SC_PHYS_PAGES);
++  const long page_size = sysconf(_SC_PAGE_SIZE);
++  const uint64_t memory_bytes = pages > 0 && page_size > 0 ?
++                                    uint64_t(pages) * uint64_t(page_size) :
++                                    0;
++  if (android_shading_compatibility_required(GPU_platform_renderer(), memory_bytes) &&
++      android_shading_compatibility_apply(*screen_new))
++  {
++    std::fprintf(stderr, "Android: lightweight shader workspace entry enabled\n");
++  }
++#endif
++
+   BKE_workspace_active_layout_set(win->workspace_hook, win->winid, workspace_new, layout_new);
+   BKE_workspace_active_set(win->workspace_hook, workspace_new);
+ 
+diff --git a/source/blender/gpu/vulkan/vk_device_submission.cc b/source/blender/gpu/vulkan/vk_device_submission.cc
+index fc73948..771489c 100644
+--- a/source/blender/gpu/vulkan/vk_device_submission.cc
++++ b/source/blender/gpu/vulkan/vk_device_submission.cc
+@@ -166,6 +166,9 @@ void VKDevice::wait_for_timeline(TimelineValue timeline)
+       return;
+     }
+   }
++  if (wait_result == VK_ERROR_DEVICE_LOST) {
++    device_lost_.store(true, std::memory_order_relaxed);
++  }
+   if (wait_result != VK_SUCCESS) {
+     CLOG_ERROR(
+         &LOG, "Vulkan: failed to wait for synchronization timeline [%s]", to_string(wait_result));

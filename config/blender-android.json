@@ -15,8 +15,8 @@
   "vulkan_headers_version": "1.4.341",
   "android_min_api": 31,
   "configuration": "full",
-  "port_revision": 16,
-  "status": "revision16-shading-memory-fix-native-ci-validated-device-runtime-unverified",
+  "port_revision": 17,
+  "status": "revision17-lightweight-shading-device-loss-notice-host-smoke-validated-native-ci-pending",
   "additional_patches": [
     {
       "path": "patches/0014-blender-5.3-build-fixes.patch",
@@ -37,6 +37,10 @@
     {
       "path": "patches/0018-android-shading-memory.patch",
       "sha256": "38cb49607a6f1a08be40c1e32b6bc74f853b0f51fe443750b0f36e5c54d9e810"
+    },
+    {
+      "path": "patches/0019-android-shading-compatibility.patch",
+      "sha256": "5441973f20e3f155ec367e413f34188fd2b9fef85446a6a7f7208b000c1a04be"
     }
   ],
   "host_libraries_commit": "e92f1a54a92c774fbeb0cf51c4652bc510d9a50a",
