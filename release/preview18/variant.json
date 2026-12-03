@@ -1,0 +1,13 @@
+{
+  "port_revision": 18,
+  "source_commit": "02f0899d78e374b63e7181d9061e1f7ab03419cc",
+  "package_id": "org.blender.androidport.preview18",
+  "application_label": "Blender Preview 18",
+  "version_name": "5.3.0-android.18",
+  "version_code": 5030018,
+  "patch": "standalone-18.patch",
+  "patch_sha256": "63125204f598e286a091b20bf0e759a5f17e76fb74e769918dfadfaf7d660544",
+  "signing": "one-release-private-key-not-retained",
+  "legacy_package_id": "org.blender.androidport",
+  "tag": "v5.3.0-android.18"
+}

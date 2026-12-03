@@ -15,8 +15,8 @@
   "vulkan_headers_version": "1.4.341",
   "android_min_api": 31,
   "configuration": "full",
-  "port_revision": 17,
-  "status": "revision17-lightweight-shading-device-loss-notice-host-smoke-validated-native-ci-pending",
+  "port_revision": 18,
+  "status": "revision18-compact-interface-arm64-release-gated-phone-retest-pending",
   "additional_patches": [
     {
       "path": "patches/0014-blender-5.3-build-fixes.patch",
@@ -41,6 +41,10 @@
     {
       "path": "patches/0019-android-shading-compatibility.patch",
       "sha256": "5441973f20e3f155ec367e413f34188fd2b9fef85446a6a7f7208b000c1a04be"
+    },
+    {
+      "path": "patches/0020-android-desktop-ui-scale.patch",
+      "sha256": "9a6826ece9f71c9e4322be523a73dddb977f402b026d27f3157a0b900c441826"
     }
   ],
   "host_libraries_commit": "e92f1a54a92c774fbeb0cf51c4652bc510d9a50a",

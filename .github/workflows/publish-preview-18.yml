@@ -1,0 +1,377 @@
+# One-time, separately installable revision 18 test release. The legacy update workflow is unchanged.
+name: Publish Blender Android Preview 18
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/publish-preview-18.yml'
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: blender-preview-18-release
+  cancel-in-progress: false
+jobs:
+  blender:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    env:
+      GIT_LFS_SKIP_SMUDGE: '1'
+      GIT_TERMINAL_PROMPT: '0'
+      ANDROID_NDK_VERSION: 30.0.16248370
+      BLENDER_BUILD_JOBS: '2'
+      BLENDER_BUILD_KEEP_GOING: '20'
+      CMAKE_BUILD_PARALLEL_LEVEL: '2'
+      CCACHE_DIR: ${{ github.workspace }}/ccache
+      CCACHE_BASEDIR: ${{ github.workspace }}
+      CCACHE_COMPILERCHECK: content
+      CCACHE_MAXSIZE: 2G
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: user-repo
+      - uses: actions/checkout@v4
+        with:
+          repository: blender/blender
+          ref: 02f0899d78e374b63e7181d9061e1f7ab03419cc
+          path: blender-source
+          lfs: false
+          submodules: false
+          fetch-depth: 1
+      - name: Refuse to replace an existing release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view v5.3.0-android.18 --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Revision 18 release already exists; refusing to replace it." >&2
+            exit 1
+          fi
+      - name: Test preparation and package guards
+        working-directory: user-repo
+        run: python3 -m unittest discover -s tests -p 'test_*.py' -v
+      - name: Prepare locked stable Blender and Android backport
+        run: python3 user-repo/scripts/prepare_stable_android.py blender-source
+      - name: Prepare standalone Preview 18 package identity
+        run: |
+          set -euo pipefail
+          python3 - <<'PYCODE'
+          import json
+          from pathlib import Path
+          lock = json.loads(Path('user-repo/config/blender-android.json').read_text())
+          variant = json.loads(Path('user-repo/release/preview18/variant.json').read_text())
+          assert lock['port_revision'] == variant['port_revision'] == 18
+          assert lock['source_commit'] == variant['source_commit']
+          assert variant['package_id'] == 'org.blender.androidport.preview18'
+          PYCODE
+          (cd user-repo/release/preview18 && sha256sum --check SHA256SUMS)
+          git -C blender-source apply --check --index ../user-repo/release/preview18/standalone-18.patch
+          git -C blender-source apply --index ../user-repo/release/preview18/standalone-18.patch
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Install build tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends \
+            cmake ninja-build git-lfs patchelf clang-18 gcc-14 g++-14 unzip zip python3 ccache
+          df -h .
+      - name: Check native add-on dependency collection
+        run: python3 user-repo/tests/native_library_collection_smoke.py blender-source
+      - name: Check Android Shading compatibility and device loss
+        run: python3 user-repo/tests/android_shading_compat_smoke.py blender-source
+      - name: Check virtual mouse touch sequences
+        run: python3 user-repo/tests/android_virtual_mouse_smoke.py blender-source
+      - name: Check desktop and Android UI scale and preference behavior
+        run: python3 user-repo/tests/android_ui_scale_smoke.py blender-source
+      - uses: android-actions/setup-android@v4
+        with:
+          packages: ''
+      - name: Install Android NDK and SDK
+        run: |
+          sdkmanager --channel=3 "ndk;$ANDROID_NDK_VERSION" \
+            "platforms;android-35" "build-tools;35.0.1" "platform-tools"
+          test -f "$ANDROID_HOME/ndk/$ANDROID_NDK_VERSION/build/cmake/android.toolchain.cmake"
+      - name: Compile Android UI scale fixture with the ARM64 NDK
+        run: |
+          python3 user-repo/tests/android_ui_scale_smoke.py blender-source \
+            --android-cxx "$ANDROID_HOME/ndk/$ANDROID_NDK_VERSION/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android31-clang++"
+      - name: Restore pinned library payloads
+        id: deps-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            blender-source/lib/linux_x64
+            blender-source/lib/android_arm64
+            blender-source/.git/modules/lib
+          key: android-libs-5.3.0-e92f1a54-59001bef-v1
+          restore-keys: android-libs-5.2.3-59001bef-v1
+      - name: Restore compiler cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ccache
+          key: android-ccache-r30-${{ github.sha }}
+          restore-keys: android-ccache-r30-
+      - name: Restore locked runtime source assets
+        id: runtime-lfs-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: blender-source/.git/lfs/objects
+          key: blender-runtime-lfs-5.3.0-02f0899d78e3-v1
+      - name: Fetch real host and target libraries, including LFS payloads
+        id: dependencies
+        working-directory: blender-source
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if ! bash ../user-repo/scripts/fetch_native_dependencies.sh; then
+            # Revision 14 used the same official source. Recover only assets whose
+            # bytes match its Git LFS OIDs, never any previous native libraries.
+            gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/14104199144/zip" > ../validated-assets.zip
+            python3 ../user-repo/scripts/restore_runtime_lfs_assets.py . \
+              --artifact ../validated-assets.zip \
+              --artifact-sha256 d155e26a1983146d7113c8fe1345ea26b43030607559aeda34441f8153efff1e
+            rm ../validated-assets.zip
+            bash ../user-repo/scripts/fetch_native_dependencies.sh
+          fi
+      - name: Install matching Vulkan headers
+        run: |
+          curl -fL --retry 3 \
+            'https://github.com/KhronosGroup/Vulkan-Headers/archive/refs/tags/v1.4.341.tar.gz' \
+            -o /tmp/vulkan-headers.tar.gz
+          mkdir -p /tmp/vulkan-headers blender_build_android/lib/vulkan_headers
+          tar -xzf /tmp/vulkan-headers.tar.gz -C /tmp/vulkan-headers
+          cp -R /tmp/vulkan-headers/Vulkan-Headers-1.4.341/include \
+            blender_build_android/lib/vulkan_headers/include
+      - name: Check Vulkan synchronization and image acquisition regressions
+        run: >-
+          python3 user-repo/tests/android_vulkan_regressions.py blender-source
+          --vulkan-include blender_build_android/lib/vulkan_headers/include
+      - name: Check framebuffer cache retirement and destruction ordering
+        run: >-
+          python3 user-repo/tests/android_framebuffer_lifetime_smoke.py blender-source
+          --vulkan-include blender_build_android/lib/vulkan_headers/include
+      - name: Check Android GPU memory routing and allocation pressure
+        run: |
+          python3 user-repo/tests/android_gpu_memory_smoke.py blender-source --vulkan-include blender_build_android/lib/vulkan_headers/include
+          python3 user-repo/tests/android_gpu_memory_smoke.py blender-source --vulkan-include blender_build_android/lib/vulkan_headers/include --negative-control
+      - name: Check submission waiter lifetime and regression control
+        run: |
+          python3 user-repo/tests/android_submission_lifetime_smoke.py blender-source --vulkan-include blender_build_android/lib/vulkan_headers/include
+          python3 user-repo/tests/android_submission_lifetime_smoke.py blender-source --vulkan-include blender_build_android/lib/vulkan_headers/include --negative-control
+      - name: Restore pinned static denoiser build and downloads
+        id: oidn-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: blender_build_android/oidn-deps
+          key: android-oidn-2.5.0-ispc1.30-api31-r30-59001bef-v2-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: android-oidn-2.5.0-ispc1.30-api31-r30-59001bef-v2-
+      - name: Restore Blender 5.3 Android dependency build progress
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            blender_build_android/release-5.3-deps
+            blender-source/lib/android_arm64/jolt
+            blender-source/lib/android_arm64/opentimelineio
+            blender-source/lib/android_arm64/ktx
+            blender-source/lib/android_arm64/rapidjson53
+            blender-source/lib/android_arm64/minizipng53
+            blender-source/lib/android_arm64/pybind1153
+            blender-source/lib/android_arm64/zstd53
+          key: android-release53-r30-api31-v1-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: android-release53-r30-api31-v1-
+      - name: Compile full Blender and package Android APK
+        id: compile
+        working-directory: blender-source
+        env:
+          ANDROID_HOST_CC: clang-18
+          ANDROID_HOST_CXX: clang++-18
+        run: |
+          set -euo pipefail
+          # Generate a private, one-release key. Never persist it in public Actions
+          # caches, artifacts, source or logs. This package cannot update the legacy app.
+          umask 077
+          keydir="$(mktemp -d "${RUNNER_TEMP}/blender-preview18.XXXXXX")"
+          trap 'rm -rf -- "$keydir"' EXIT
+          export PREVIEW_KEY_PASSWORD="$(openssl rand -hex 32)"
+          echo "::add-mask::$PREVIEW_KEY_PASSWORD"
+          export BLENDER_ANDROID_KEYSTORE="$keydir/preview18.p12"
+          export BLENDER_ANDROID_KEY_ALIAS=preview18
+          export BLENDER_ANDROID_KEYSTORE_PASS=PREVIEW_KEY_PASSWORD
+          keytool -genkeypair -storetype PKCS12 -keystore "$BLENDER_ANDROID_KEYSTORE" \
+            -storepass:env PREVIEW_KEY_PASSWORD -keypass:env PREVIEW_KEY_PASSWORD \
+            -alias preview18 -keyalg RSA -keysize 3072 -validity 10000 \
+            -dname 'CN=Blender Android Preview 18,O=Unofficial Android Port' >/dev/null
+          keytool -exportcert -keystore "$BLENDER_ANDROID_KEYSTORE" \
+            -storepass:env PREVIEW_KEY_PASSWORD -alias preview18 | sha256sum | cut -d' ' -f1 \
+            > ../preview-signing-certificate.sha256
+          python3 build_files/android/build.py full 2>&1 | tee build.log
+          test -s ../blender_build_android/build_android_full/lib/libblender.so
+          rna=../blender_build_android/build_android_full/source/blender/makesrna/intern/rna_userdef_gen.cc
+          grep -Fq 'rna_userdef_android_ui_scale_set' "$rna"
+          grep -Fq 'rna_userdef_android_ui_preset_get' "$rna"
+      - name: Validate full native APK and preserve build provenance
+        run: |
+          set -euo pipefail
+          mkdir -p artifacts
+          cp blender_build_android/android_apk_stage_full/blender-full.apk artifacts/blender-5.3.0-android.18-preview-arm64.apk
+          python3 user-repo/scripts/check_android_apk.py artifacts/blender-5.3.0-android.18-preview-arm64.apk \
+            --readelf "$ANDROID_HOME/ndk/$ANDROID_NDK_VERSION/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf" \
+            --report artifacts/package-audit.json
+          "$ANDROID_HOME/build-tools/35.0.1/apksigner" verify --verbose artifacts/blender-5.3.0-android.18-preview-arm64.apk
+          "$ANDROID_HOME/build-tools/35.0.1/aapt2" dump badging artifacts/blender-5.3.0-android.18-preview-arm64.apk > artifacts/apk-identity.txt
+          python3 - <<'PYCODE'
+          from pathlib import Path
+          identity = Path('artifacts/apk-identity.txt').read_text()
+          assert "package: name='org.blender.androidport.preview18'" in identity, identity[:500]
+          assert "versionCode='5030018'" in identity, identity[:500]
+          assert "versionName='5.3.0-android.18'" in identity, identity[:500]
+          assert "application-label:'Blender Preview 18'" in identity, identity[:500]
+          PYCODE
+          "$ANDROID_HOME/build-tools/35.0.1/apksigner" verify --print-certs artifacts/blender-5.3.0-android.18-preview-arm64.apk > artifacts/signing-certificate.txt
+          python3 - <<'PYCODE'
+          from pathlib import Path
+          import re
+          certificate = Path('artifacts/signing-certificate.txt').read_text()
+          actual = re.search(r'Signer #1 certificate SHA-256 digest: ([0-9a-fA-F]+)', certificate).group(1).lower()
+          expected = Path('preview-signing-certificate.sha256').read_text().strip()
+          legacy = Path('user-repo/config/android-development-certificate.sha256').read_text().strip()
+          assert re.fullmatch(r'[0-9a-f]{64}', expected)
+          assert actual == expected and actual != legacy, 'Preview signing certificate mismatch'
+          PYCODE
+          cp user-repo/docs/GRAPHICS_STABILITY.md artifacts/
+          cp user-repo/docs/ANDROID_UI_SCALING.md artifacts/
+          cp user-repo/docs/VIRTUAL_MOUSE.md artifacts/
+          cp user-repo/config/blender-android.json artifacts/source-lock.json
+          cp user-repo/release/preview18/variant.json artifacts/preview-variant.json
+          cp preview-signing-certificate.sha256 artifacts/preview-signing-certificate.sha256
+          cp user-repo/release/preview18/README.md artifacts/PREVIEW-STATUS.md
+          git -C user-repo rev-parse HEAD > artifacts/port-repository-commit.txt
+          cp user-repo/docs/NATIVE_BLENDER_ANDROID.md artifacts/SOURCE-AND-STATUS.md
+          cp user-repo/tests/blender_runtime_smoke.py artifacts/
+          cp -R blender-source/release/license artifacts/licenses
+          (cd artifacts && sha256sum blender-5.3.0-android.18-preview-arm64.apk > SHA256SUMS)
+          git -C blender-source diff --cached --binary > artifacts/corresponding-source.patch
+      - name: Save pinned library payloads after successful dependency verification
+        if: always() && steps.dependencies.outcome == 'success' && steps.deps-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            blender-source/lib/linux_x64
+            blender-source/lib/android_arm64
+            blender-source/.git/modules/lib
+          key: android-libs-5.3.0-e92f1a54-59001bef-v1
+      - name: Save verified runtime source assets
+        if: always() && steps.dependencies.outcome == 'success' && steps.runtime-lfs-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: blender-source/.git/lfs/objects
+          key: blender-runtime-lfs-5.3.0-02f0899d78e3-v1
+      - name: Save denoiser downloads and build progress
+        if: always() && steps.compile.outcome != 'skipped' && steps.oidn-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: blender_build_android/oidn-deps
+          key: android-oidn-2.5.0-ispc1.30-api31-r30-59001bef-v2-${{ github.run_id }}-${{ github.run_attempt }}
+      - name: Save Blender 5.3 Android dependency progress
+        if: always() && steps.compile.outcome != 'skipped'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            blender_build_android/release-5.3-deps
+            blender-source/lib/android_arm64/jolt
+            blender-source/lib/android_arm64/opentimelineio
+            blender-source/lib/android_arm64/ktx
+            blender-source/lib/android_arm64/rapidjson53
+            blender-source/lib/android_arm64/minizipng53
+            blender-source/lib/android_arm64/pybind1153
+            blender-source/lib/android_arm64/zstd53
+          key: android-release53-r30-api31-v1-${{ github.run_id }}-${{ github.run_attempt }}
+      - name: Save compiler progress even after a compile failure
+        if: always() && steps.compile.outcome != 'skipped'
+        uses: actions/cache/save@v4
+        with:
+          path: ccache
+          key: android-ccache-r30-${{ github.sha }}
+      - name: Preserve build diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: blender-5.3.0-preview18-build-diagnostics
+          path: |
+            blender-source/build.log
+            blender_build_android/**/CMakeConfigureLog.yaml
+            blender_build_android/**/CMakeCache.txt
+            user-repo/config/blender-android.json
+          if-no-files-found: warn
+          retention-days: 14
+      - name: Upload full Blender APK only after package validation
+        uses: actions/upload-artifact@v4
+        with:
+          name: blender-5.3.0-preview18-verified
+          path: artifacts/
+          if-no-files-found: error
+          retention-days: 14
+  publish:
+    name: Publish verified experimental APK
+    needs: blender
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: blender-5.3.0-preview18-verified
+          path: artifacts
+      - name: Verify and publish a new prerelease (never replace an existing one)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          tag=v5.3.0-android.18
+          apk=blender-5.3.0-android.18-preview-arm64.apk
+          (cd artifacts && sha256sum --check SHA256SUMS)
+          test "$(cat artifacts/port-repository-commit.txt)" = "$GITHUB_SHA"
+          test -s "artifacts/$apk"
+          test -s artifacts/corresponding-source.patch
+          test -s artifacts/preview-signing-certificate.sha256
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "Release already exists; refusing to overwrite it." >&2
+            exit 1
+          fi
+          (cd artifacts && zip -q -r ../preview18-source-and-verification.zip \
+            corresponding-source.patch source-lock.json preview-variant.json \
+            port-repository-commit.txt package-audit.json apk-identity.txt \
+            signing-certificate.txt preview-signing-certificate.sha256 SHA256SUMS \
+            GRAPHICS_STABILITY.md ANDROID_UI_SCALING.md VIRTUAL_MOUSE.md SOURCE-AND-STATUS.md PREVIEW-STATUS.md licenses)
+          # Create an unpublished draft, verify the uploaded assets, then publish.
+          gh release create "$tag" "artifacts/$apk" artifacts/SHA256SUMS \
+            preview18-source-and-verification.zip \
+            --target "$GITHUB_SHA" --draft --prerelease --latest=false \
+            --title 'Blender 5.3.0 Android — Preview 18 (standalone)' \
+            --notes-file release/preview18/README.md
+          gh release view "$tag" --json isDraft,isPrerelease,assets,targetCommitish > draft.json
+          python3 - <<'PYCODE'
+          import json, os
+          from pathlib import Path
+          draft = json.loads(Path('draft.json').read_text())
+          assert draft['isDraft'] and draft['isPrerelease']
+          assert draft['targetCommitish'] == os.environ['GITHUB_SHA']
+          actual = {asset['name']: asset['size'] for asset in draft['assets']}
+          expected = {p.name: p.stat().st_size for p in [
+              Path('artifacts/blender-5.3.0-android.18-preview-arm64.apk'),
+              Path('artifacts/SHA256SUMS'),
+              Path('preview18-source-and-verification.zip')]}
+          assert actual == expected, (actual, expected)
+          PYCODE
+          gh release edit "$tag" --draft=false --prerelease --latest=false
+          gh release view "$tag" --json url,isDraft,isPrerelease

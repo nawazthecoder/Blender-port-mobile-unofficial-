@@ -28,8 +28,9 @@ or another native thread is stuck before returning an error.
 The host fixture compiles the actual workspace policy and timeline-wait methods
 with CPU doubles, and checks the acquisition and notification wiring. It passes
 on the prepared revision 16 source plus patch 0019. Native Android compilation,
-APK audit, signing and physical-device Shading tests are pending. The package
-identity and certificate check are unchanged.
+APK audit and signing passed for the standalone [Preview 17 release](https://github.com/nawazthecoder/Blender-port-mobile-unofficial-/releases/tag/v5.3.0-android.17).
+The Redmi 13C 5G retest of that package reported the Shading freeze was resolved.
+Revision 18 keeps the same Shading policy, tested by the same host fixture.
 
 ## Revision 15 — submission waiter lifetime
 

@@ -4,16 +4,19 @@ Android ARM64 port of the official **Blender 5.3.0 stable** source, using the
 unofficial simfeo Android backend and the phone controls/fixes developed here.
 Not affiliated with the Blender Foundation.
 
-**Status: experimental Android port, revision 17 source (5.3.0-android.17).**
-Revision 16 passed native build, package and update-certificate checks in
-[CI run 43699738130](https://github.com/nawazthecoder/Blender-port-mobile-unofficial-/actions/runs/43699738130), but a phone retest reported a Shading hang.
-Revision 17 enters shader workspaces in Solid mode on Mali and low-memory
-Android devices, disables automatic node previews and the viewport compositor,
-and adds a restart notice for confirmed Vulkan frame-acquisition device loss.
-Material editing and manually selected Material Preview remain available.
-The host-side policy/guard regression passes; a full native rebuild and phone
-retest are pending. See [graphics stability](docs/GRAPHICS_STABILITY.md).
-This is not a production-stable Android release.
+**Status: experimental Android port, revision 18 (5.3.0-android.18).**
+
+Revision 18 makes the native Blender interface compact by default. In
+**Edit > Preferences > Interface > Display**, choose **Desktop**, **Balanced**
+or **Touch**, or set a custom scale from **50% to 150%**. The setting saves with
+Blender preferences. See [interface scaling](docs/ANDROID_UI_SCALING.md).
+
+Revision 17's Shading entry policy starts eligible Mali and low-memory
+devices in Solid mode, disables automatic node previews and the viewport
+compositor, and gives a restart notice for confirmed Vulkan frame-acquisition
+device loss. The Redmi 13C 5G retest of revision 17 reported the Shading
+freeze was resolved. Revision 18 retains the policy and needs its own phone
+retest. See [graphics stability](docs/GRAPHICS_STABILITY.md).
 
 The new source lock uses official tag `v5.3.0`, commit
 `02f0899d78e374b63e7181d9061e1f7ab03419cc`. Blender's release/file-format metadata
@@ -40,11 +43,10 @@ Use **Actions → Build Blender 5.3.0 Full Android Editor**. The workflow checks
 the locked stable commit, validates/applies the patch, fetches pinned host and
 Android libraries, builds the new Android dependencies, then compiles the full
 native editor. Download `blender-5.3.0-android-full-arm64` only from a successful
-run. The revision 16 APK remains an experimental release; a fresh successful build
-is required for a revision 17 APK. Build logs and
-dependency/compiler progress are preserved after failures. The main-branch build
-may need the existing development signing identity restored from its original
-build context; the certificate check must remain enabled.
+run. Build logs and dependency/compiler progress are preserved after failures.
+Updating the legacy package requires its original signing identity. The
+separate **Publish Blender Android Preview 18** workflow compiles and verifies
+the standalone APK for GitHub Releases.
 
 To prepare source locally:
 
@@ -62,16 +64,16 @@ Linux x86-64 build host. The generated APK targets Android ARM64.
 
 ## Installation and verification
 
-The package stays **Blender Android** (`org.blender.androidport`). Revision 17
-uses versionCode **5030017** and versionName **5.3.0-android.17**. CI checks the
-same signing certificate as revisions 9–12, so an unrelated key cannot silently
-produce an incompatible update. Save projects before installing an update.
+**Blender Preview 18** uses package `org.blender.androidport.preview18` and
+installs alongside the separate revision 17 package. The revision 17 key was
+discarded after publication, so each preview has its own signing certificate
+and private preferences. Download the verified ARM64 APK and provenance from
+[GitHub Releases](https://github.com/nawazthecoder/Blender-port-mobile-unofficial-/releases).
 
 A successful package audit checks native ARM64 ELF dependencies, runtime/LFS
-assets, package identity and the update signature. It does not prove phone
-rendering, Shading stability or every editor feature. Those checks remain
-necessary on the device. See [progress](docs/PORT_PROGRESS.md) and
-[graphics diagnostics](docs/GRAPHICS_STABILITY.md).
+assets, package identity and the signing certificate. Phone verification of
+rendering, Shading, input and preferences is tracked separately. See the
+[device checklist](docs/ANDROID_UI_SCALING.md#physical-device-checklist).
 
 Blender and these Android modifications are GPL-2.0-or-later. CI includes the
 corresponding source patch, source lock and license files with validated APKs.
