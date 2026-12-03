@@ -15,8 +15,8 @@
   "vulkan_headers_version": "1.4.341",
   "android_min_api": 31,
   "configuration": "full",
-  "port_revision": 18,
-  "status": "revision18-compact-interface-arm64-release-gated-phone-retest-pending",
+  "port_revision": 19,
+  "status": "revision19-startup-event-loop-and-preview-performance",
   "additional_patches": [
     {
       "path": "patches/0014-blender-5.3-build-fixes.patch",
@@ -45,6 +45,10 @@
     {
       "path": "patches/0020-android-desktop-ui-scale.patch",
       "sha256": "9a6826ece9f71c9e4322be523a73dddb977f402b026d27f3157a0b900c441826"
+    },
+    {
+      "path": "patches/0021-android-startup-and-viewport-performance.patch",
+      "sha256": "83cb5ee3ae4b3e5a481dfcaeb7f19a231860ab6e4e3ef3b36033af9f8e80908f"
     }
   ],
   "host_libraries_commit": "e92f1a54a92c774fbeb0cf51c4652bc510d9a50a",

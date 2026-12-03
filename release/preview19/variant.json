@@ -1,0 +1,12 @@
+{
+  "port_revision": 19,
+  "source_commit": "02f0899d78e374b63e7181d9061e1f7ab03419cc",
+  "package_id": "org.blender.androidport.preview19",
+  "application_label": "Blender Preview 19",
+  "version_name": "5.3.0-android.19",
+  "version_code": 5030019,
+  "patch": "standalone-19.patch",
+  "patch_sha256": "eaa8731fe4a71c1c6b5c985ec69d241127dd2821f8c0815c9c9d2653ffee8318",
+  "signing": "one-build-private-key-not-retained",
+  "legacy_package_id": "org.blender.androidport"
+}

@@ -83,6 +83,10 @@ void rna_userdef_gpu_and_text_update(Main *, Scene *, PointerRNA *)
   ++redraws;
   U.runtime.is_dirty = true;
 }
+void rna_userdef_update(Main *main, Scene *scene, PointerRNA *ptr)
+{
+  rna_userdef_gpu_and_text_update(main, scene, ptr);
+}
 void BLI_timer_unregister(uintptr_t)
 {
   save_timer = nullptr;
@@ -152,6 +156,9 @@ int main()
   G.f = G_FLAG_USERPREF_NO_SAVE_ON_EXIT;
   rna_userdef_android_ui_update(nullptr, nullptr, &prefs);
   assert(!save_timer);
+  G.f = 0;
+  rna_userdef_android_viewport_update(nullptr, nullptr, &prefs);
+  assert(save_timer);
 
   rna_userdef_android_ui_scale_set(&prefs, -2.0f);
   assert(U.android_ui_scale == minimum_percent);

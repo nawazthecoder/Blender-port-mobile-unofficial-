@@ -1,0 +1,1236 @@
+diff --git a/build_files/android/apk/app/build.gradle b/build_files/android/apk/app/build.gradle
+index 52620094..dcbe74ba 100644
+--- a/build_files/android/apk/app/build.gradle
++++ b/build_files/android/apk/app/build.gradle
+@@ -24,8 +24,8 @@ android {
+     applicationId 'org.blender.androidport'
+     minSdk 31
+     targetSdk 34
+-    versionCode 5030018
+-    versionName '5.3.0-android.18'
++    versionCode 5030019
++    versionName '5.3.0-android.19'
+     ndk { abiFilters 'arm64-v8a' }
+   }
+ 
+diff --git a/build_files/android/apk/app/src/main/java/org/blender/blender/BlenderActivity.java b/build_files/android/apk/app/src/main/java/org/blender/blender/BlenderActivity.java
+index 2fdcd60c..6a7201c0 100644
+--- a/build_files/android/apk/app/src/main/java/org/blender/blender/BlenderActivity.java
++++ b/build_files/android/apk/app/src/main/java/org/blender/blender/BlenderActivity.java
+@@ -17,6 +17,7 @@ import android.net.Uri;
+ import android.os.Build;
+ import android.os.Bundle;
+ import android.os.ParcelFileDescriptor;
++import android.os.SystemClock;
+ import android.os.storage.StorageManager;
+ import android.os.storage.StorageVolume;
+ import android.system.Os;
+@@ -34,6 +35,8 @@ import android.view.inputmethod.BaseInputConnection;
+ import android.view.inputmethod.EditorInfo;
+ import android.view.inputmethod.InputConnection;
+ import android.view.inputmethod.InputMethodManager;
++import android.widget.FrameLayout;
++import android.widget.ProgressBar;
+ import android.widget.Toast;
+ 
+ import java.io.File;
+@@ -43,8 +46,8 @@ import java.io.OutputStream;
+ import java.nio.file.Files;
+ import java.nio.file.StandardCopyOption;
+ import java.util.List;
+-import java.util.zip.ZipEntry;
+-import java.util.zip.ZipInputStream;
++import java.util.concurrent.ExecutorService;
++import java.util.concurrent.Executors;
+ 
+ /**
+  * NativeActivity subclass for Blender. Extracts the bundled runtime
+@@ -69,26 +72,27 @@ public class BlenderActivity extends NativeActivity {
+   private static final String TAG = "Blender";
+ 
+   private InputView inputView;
++  private View loadingView;
++  private boolean runtimeReady;
++  private final ExecutorService startupWorker = Executors.newSingleThreadExecutor();
+ 
+   private native void nativeOnCommitText(String text);
+   private native void nativeOnKey(int keycode, int action, int metaState);
+   private native void nativeSetLogPath(String path);
+   private native void nativeOpenMainFile(String path);
++  private native void nativeResetLaunch();
++  private native void nativeRuntimeReady(String path);
+ 
+   private String logPath = null;
+ 
+   @Override
+   protected void onCreate(Bundle state) {
+-    /* Runtime files must exist before native Blender init reads them. */
+-    extractRuntimeIfNeeded();
+-    setUpPythonInterpreter();
+     /* Before super.onCreate: that is what starts the native activity, and the
+      * log is opened as the first thing it does. */
+     chooseLogPath();
+     publishHardwareNames();
+     publishProcessIdentity();
+-    /* Also before super.onCreate: the native side reads it while building argv. */
+-    publishLaunchFile(getIntent());
++    nativeResetLaunch();
+     super.onCreate(state);
+     new Thread(this::recordPreviousProcessExit, "BlenderExitReport").start();
+     announceLogPath();
+@@ -101,6 +105,79 @@ public class BlenderActivity extends NativeActivity {
+ 
+     inputView = new InputView(this);
+     addContentView(inputView, new ViewGroup.LayoutParams(1, 1));
++
++    ProgressBar progress = new ProgressBar(this);
++    progress.setContentDescription("Preparing Blender");
++    FrameLayout.LayoutParams layout = new FrameLayout.LayoutParams(
++        ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
++        android.view.Gravity.CENTER);
++    loadingView = progress;
++    addContentView(progress, layout);
++    startupWorker.execute(this::prepareRuntime);
++  }
++
++  @Override
++  protected void onDestroy() {
++    startupWorker.shutdown();
++    super.onDestroy();
++  }
++
++  private void prepareRuntime() {
++    long start = SystemClock.elapsedRealtime();
++    try {
++      File root = new File(getFilesDir(), "blender/" + VERSION);
++      long stamp = getPackageManager().getPackageInfo(getPackageName(), 0).lastUpdateTime;
++      boolean installed = BlenderRuntime.install(
++          root.toPath(), ".installed-" + VERSION, Long.toString(stamp),
++          () -> getAssets().open(RUNTIME_ZIP, AssetManager.ACCESS_STREAMING));
++      setUpPythonInterpreter();
++      Log.i(TAG, "runtime " + (installed ? "installed" : "cached") + " in "
++          + (SystemClock.elapsedRealtime() - start) + " ms");
++      runOnUiThread(this::prepareLaunchFile);
++    }
++    catch (Exception ex) {
++      Log.e(TAG, "Failed to prepare Blender runtime", ex);
++      runOnUiThread(() -> {
++        if (isFinishing() || isDestroyed()) {
++          return;
++        }
++        new AlertDialog.Builder(this)
++            .setMessage("Blender could not prepare its files. Check available storage and reopen it.")
++            .setPositiveButton(android.R.string.ok, (dialog, which) -> finish())
++            .setOnCancelListener(dialog -> finish())
++            .show();
++      });
++    }
++  }
++
++  private void prepareLaunchFile() {
++    if (isFinishing() || isDestroyed()) {
++      return;
++    }
++    Intent intent = getIntent();
++    startupWorker.execute(() -> {
++      String path = resolveBlendPath(intent);
++      runOnUiThread(() -> {
++        if (isFinishing() || isDestroyed()) {
++          return;
++        }
++        if (intent != getIntent()) {
++          prepareLaunchFile();
++          return;
++        }
++        runtimeReady = true;
++        nativeRuntimeReady(path);
++      });
++    });
++  }
++
++  /* The native editor calls this once initialization has returned to the event loop. */
++  public void onBlenderReady() {
++    runOnUiThread(() -> {
++      if (loadingView != null) {
++        loadingView.setVisibility(View.GONE);
++      }
++    });
+   }
+ 
+   /* Scoped storage confines the app to its sandbox, but Blender opens and saves
+@@ -182,42 +259,34 @@ public class BlenderActivity extends NativeActivity {
+   @Override
+   protected void onNewIntent(Intent intent) {
+     super.onNewIntent(intent);
+-    setIntent(intent);
+-    String path = resolveBlendPath(intent);
+-    if (path != null) {
+-      nativeOpenMainFile(path);
++    if (isBlendOpenIntent(intent)) {
++      setIntent(intent);
++      if (runtimeReady) {
++        startupWorker.execute(() -> {
++          String path = resolveBlendPath(intent);
++          if (path != null) {
++            runOnUiThread(() -> {
++              if (!isFinishing() && !isDestroyed()) {
++                nativeOpenMainFile(path);
++              }
++            });
++          }
++        });
++      }
+     }
+   }
+ 
+-  /* Cold start: the file goes in as a launch argument, the way a double-clicked file
+-   * reaches argv on macOS, so it loads instead of the startup file rather than
+-   * replacing it afterwards. The native thread has not started yet, hence the
+-   * environment. */
+-  private void publishLaunchFile(Intent intent) {
+-    String path = resolveBlendPath(intent);
+-    if (path == null) {
+-      return;
+-    }
+-    try {
+-      Os.setenv("BLENDER_ANDROID_OPEN_FILE", path, true);
+-    }
+-    catch (Exception ex) {
+-      Log.w(TAG, "cannot publish launch file", ex);
+-    }
++  private static boolean isBlendOpenIntent(Intent intent) {
++    return intent != null && intent.getData() != null &&
++        (Intent.ACTION_VIEW.equals(intent.getAction()) ||
++         Intent.ACTION_EDIT.equals(intent.getAction()));
+   }
+ 
+   private String resolveBlendPath(Intent intent) {
+-    if (intent == null) {
+-      return null;
+-    }
+-    String action = intent.getAction();
+-    if (!Intent.ACTION_VIEW.equals(action) && !Intent.ACTION_EDIT.equals(action)) {
++    if (!isBlendOpenIntent(intent)) {
+       return null;
+     }
+     Uri uri = intent.getData();
+-    if (uri == null) {
+-      return null;
+-    }
+     try {
+       String path = resolveUriToPath(uri);
+       Log.i(TAG, "open request " + uri + " -> " + path);
+@@ -469,38 +538,6 @@ public class BlenderActivity extends NativeActivity {
+     }
+   }
+ 
+-  private static String readText(File f) {
+-    InputStream in = null;
+-    try {
+-      in = new java.io.FileInputStream(f);
+-      byte[] buffer = new byte[64];
+-      int n = in.read(buffer);
+-      return n > 0 ? new String(buffer, 0, n, "UTF-8").trim() : "";
+-    }
+-    catch (Exception ex) {
+-      return "";
+-    }
+-    finally {
+-      if (in != null) {
+-        try {
+-          in.close();
+-        }
+-        catch (Exception ignored) {
+-        }
+-      }
+-    }
+-  }
+-
+-  private static void deleteTree(File f) {
+-    File[] children = f.listFiles();
+-    if (children != null) {
+-      for (File child : children) {
+-        deleteTree(child);
+-      }
+-    }
+-    f.delete();
+-  }
+-
+   private static void writeText(File f, String text) {
+     OutputStream out = null;
+     try {
+@@ -686,56 +723,6 @@ public class BlenderActivity extends NativeActivity {
+     runOnUiThread(() -> Toast.makeText(this, message, Toast.LENGTH_LONG).show());
+   }
+ 
+-  private void extractRuntimeIfNeeded() {
+-    File root = new File(getFilesDir(), "blender/" + VERSION);
+-    File marker = new File(root, ".installed-" + VERSION);
+-
+-    /* Keyed on the install time rather than the version: the payload changes
+-     * with every build during development, and a marker that only records the
+-     * version leaves the previous runtime in place, so a reinstalled APK runs
+-     * yesterday's scripts against today's binary. */
+-    long stamp;
+-    try {
+-      stamp = getPackageManager().getPackageInfo(getPackageName(), 0).lastUpdateTime;
+-    }
+-    catch (Exception ex) {
+-      stamp = 0;
+-    }
+-    String want = Long.toString(stamp);
+-
+-    if (marker.isFile() && want.equals(readText(marker))) {
+-      return;
+-    }
+-    deleteTree(root);
+-    root.mkdirs();
+-    try (InputStream is = getAssets().open(RUNTIME_ZIP, AssetManager.ACCESS_STREAMING);
+-         ZipInputStream zis = new ZipInputStream(is)) {
+-      ZipEntry e;
+-      byte[] buf = new byte[65536];
+-      while ((e = zis.getNextEntry()) != null) {
+-        File out = new File(root, e.getName());
+-        if (e.isDirectory()) {
+-          out.mkdirs();
+-          continue;
+-        }
+-        File parent = out.getParentFile();
+-        if (parent != null) {
+-          parent.mkdirs();
+-        }
+-        try (OutputStream os = new FileOutputStream(out)) {
+-          int n;
+-          while ((n = zis.read(buf)) > 0) {
+-            os.write(buf, 0, n);
+-          }
+-        }
+-      }
+-      writeText(marker, want);
+-    }
+-    catch (Exception ex) {
+-      throw new RuntimeException("Failed to extract Blender runtime", ex);
+-    }
+-  }
+-
+   /* Called from native (popupOnScreenKeyboard). */
+   public void showKeyboard() {
+     runOnUiThread(() -> {
+diff --git a/build_files/android/apk/app/src/main/java/org/blender/blender/BlenderRuntime.java b/build_files/android/apk/app/src/main/java/org/blender/blender/BlenderRuntime.java
+new file mode 100644
+index 00000000..9cd6b9eb
+--- /dev/null
++++ b/build_files/android/apk/app/src/main/java/org/blender/blender/BlenderRuntime.java
+@@ -0,0 +1,116 @@
++/* SPDX-FileCopyrightText: 2026 Blender Authors
++ *
++ * SPDX-License-Identifier: GPL-2.0-or-later */
++
++package org.blender.blender;
++
++import java.io.BufferedInputStream;
++import java.io.IOException;
++import java.io.InputStream;
++import java.io.OutputStream;
++import java.nio.charset.StandardCharsets;
++import java.nio.file.FileVisitResult;
++import java.nio.file.Files;
++import java.nio.file.LinkOption;
++import java.nio.file.Path;
++import java.nio.file.SimpleFileVisitor;
++import java.nio.file.StandardCopyOption;
++import java.nio.file.attribute.BasicFileAttributes;
++import java.util.HashSet;
++import java.util.Set;
++import java.util.zip.ZipEntry;
++import java.util.zip.ZipInputStream;
++
++/** Installs the bundled, versioned system runtime independently of the user preferences. */
++final class BlenderRuntime {
++  interface Archive {
++    InputStream open() throws IOException;
++  }
++
++  /** Returns whether a new runtime was installed. Only called from the preparation worker. */
++  static synchronized boolean install(Path root, String marker, String stamp, Archive archive)
++      throws IOException {
++    if (isCurrent(root, marker, stamp)) {
++      return false;
++    }
++    Path stage = root.resolveSibling(root.getFileName() + ".installing");
++    if (!isCurrent(stage, marker, stamp)) {
++      deleteTree(stage);
++      Files.createDirectories(stage);
++      extract(stage, marker, archive);
++      if (!hasRuntime(stage)) {
++        throw new IOException("Incomplete Blender system runtime");
++      }
++      Files.write(stage.resolve(marker), stamp.getBytes(StandardCharsets.UTF_8));
++    }
++
++    /* A failed extraction leaves the old runtime in place. If the app stops between
++     * removing the old root and moving the new one, the completed stage can be reused. */
++    deleteTree(root);
++    Files.move(stage, root, StandardCopyOption.ATOMIC_MOVE);
++    return true;
++  }
++
++  private static boolean hasRuntime(Path root) {
++    return Files.isRegularFile(root.resolve("scripts/startup/bl_ui/__init__.py")) &&
++        Files.isDirectory(root.resolve("datafiles")) && Files.isDirectory(root.resolve("python"));
++  }
++
++  private static boolean isCurrent(Path root, String marker, String stamp) throws IOException {
++    Path path = root.resolve(marker);
++    return Files.isRegularFile(path) &&
++        stamp.equals(new String(Files.readAllBytes(path), StandardCharsets.UTF_8).trim()) &&
++        hasRuntime(root);
++  }
++
++  private static void extract(Path stage, String marker, Archive archive) throws IOException {
++    Set<Path> directories = new HashSet<>();
++    directories.add(stage);
++    /* ZipInputStream reads compressed data in small chunks. Buffer the asset at the
++     * boundary to avoid calling into Android once per chunk. */
++    try (ZipInputStream zip = new ZipInputStream(new BufferedInputStream(archive.open(), 128 * 1024))) {
++      byte[] buffer = new byte[64 * 1024];
++      for (ZipEntry entry; (entry = zip.getNextEntry()) != null;) {
++        Path out = stage.resolve(entry.getName()).normalize();
++        if (!out.startsWith(stage) || out.equals(stage.resolve(marker)) ||
++            (out.equals(stage) && !entry.isDirectory())) {
++          throw new IOException("Invalid Blender runtime entry: " + entry.getName());
++        }
++        Path directory = entry.isDirectory() ? out : out.getParent();
++        if (directories.add(directory)) {
++          Files.createDirectories(directory);
++        }
++        if (entry.isDirectory()) {
++          continue;
++        }
++        try (OutputStream stream = Files.newOutputStream(out)) {
++          for (int count; (count = zip.read(buffer)) != -1;) {
++            stream.write(buffer, 0, count);
++          }
++        }
++      }
++    }
++  }
++
++  private static void deleteTree(Path root) throws IOException {
++    if (!Files.exists(root, LinkOption.NOFOLLOW_LINKS)) {
++      return;
++    }
++    Files.walkFileTree(root, new SimpleFileVisitor<Path>() {
++      @Override
++      public FileVisitResult visitFile(Path path, BasicFileAttributes attributes) throws IOException {
++        Files.delete(path);
++        return FileVisitResult.CONTINUE;
++      }
++
++      @Override
++      public FileVisitResult postVisitDirectory(Path path, IOException error) throws IOException {
++        if (error != null) {
++          throw error;
++        }
++        Files.delete(path);
++        return FileVisitResult.CONTINUE;
++      }
++    });
++  }
++}
+diff --git a/build_files/android/apk/package.sh b/build_files/android/apk/package.sh
+index 7b6a3f6d..2300fa56 100755
+--- a/build_files/android/apk/package.sh
++++ b/build_files/android/apk/package.sh
+@@ -353,11 +353,11 @@ echo "[apk] bundled $(ls "$JNI" | wc -l | tr -d ' ') native libraries ($(du -sh
+ ( cd "$PAYLOAD" && zip -qr -X "$ASSETS/blender_runtime.zip" . )
+ echo "[apk] runtime payload: $(du -sh "$ASSETS/blender_runtime.zip" | cut -f1)"
+ 
+-echo "[apk] compiling BlenderActivity"
++echo "[apk] compiling Android activity and runtime installer"
+ mkdir -p "$STAGE/javac" "$STAGE/dex"
+ "$JAVA_HOME/bin/javac" -classpath "$ANDROID_JAR" -source 17 -target 17 \
+   -d "$STAGE/javac" \
+-  "$SCRIPT_DIR/app/src/main/java/org/blender/blender/BlenderActivity.java"
++  "$SCRIPT_DIR/app/src/main/java/org/blender/blender/"*.java
+ "$BT/d8" --min-api "$ANDROID_API" --output "$STAGE/dex" \
+   $(find "$STAGE/javac" -name '*.class')
+ 
+@@ -382,7 +382,7 @@ fi
+   "$STAGE/rescompiled/res.zip" \
+   -A "$ASSETS" -0 zip \
+   --min-sdk-version "$ANDROID_API" --target-sdk-version "$ANDROID_TARGET_API" \
+-  --version-code 5030018 --version-name "5.3.0-android.18"
++  --version-code 5030019 --version-name "5.3.0-android.19"
+ 
+ echo "[apk] assembling"
+ cp "$STAGE/base.apk" "$OUT"
+diff --git a/intern/cycles/blender/sync.cpp b/intern/cycles/blender/sync.cpp
+index 1bd30c73..e4d129c2 100644
+--- a/intern/cycles/blender/sync.cpp
++++ b/intern/cycles/blender/sync.cpp
+@@ -1036,7 +1036,7 @@ SessionParams BlenderSync::get_session_params(blender::RenderEngine &b_engine,
+                                               blender::UserDef &b_preferences,
+                                               blender::Scene &b_scene,
+                                               bool background,
+-                                              float pixelsize)
++                                              [[maybe_unused]] float pixelsize)
+ {
+   SessionParams params;
+ 
+@@ -1089,7 +1089,15 @@ SessionParams BlenderSync::get_session_params(blender::RenderEngine &b_engine,
+   }
+ 
+   /* Viewport Performance */
+-  if (b_scene.r.preview_pixel_size == 0) {
++  if (background) {
++    params.pixel_size = 1;
++  }
++#ifdef __ANDROID__
++  else {
++    params.pixel_size = blender::BKE_render_preview_pixel_size(&b_scene.r);
++  }
++#else
++  else if (b_scene.r.preview_pixel_size == 0) {
+     /* Automatic pixel size. */
+     params.pixel_size = (pixelsize > 1.5f) ? 2 : 1;
+   }
+@@ -1097,10 +1105,7 @@ SessionParams BlenderSync::get_session_params(blender::RenderEngine &b_engine,
+     /* Specific user chosen pixel size. */
+     params.pixel_size = b_scene.r.preview_pixel_size;
+   }
+-
+-  if (background) {
+-    params.pixel_size = 1;
+-  }
++#endif
+ 
+   /* shading system - scene level needs full refresh */
+   const bool shadingsystem = RNA_boolean_get(&cscene, "shading_system");
+diff --git a/intern/ghost/CMakeLists.txt b/intern/ghost/CMakeLists.txt
+index 3c617945..00b43bdc 100644
+--- a/intern/ghost/CMakeLists.txt
++++ b/intern/ghost/CMakeLists.txt
+@@ -27,6 +27,7 @@ set(SRC
+   intern/GHOST_WindowManager.cc
+ 
+   GHOST_AndroidEventLoop.hh
++  GHOST_AndroidPoll.hh
+   GHOST_VulkanAcquire.hh
+   GHOST_CallbackEventConsumer.hh
+   GHOST_IContext.hh
+diff --git a/intern/ghost/GHOST_AndroidEventLoop.hh b/intern/ghost/GHOST_AndroidEventLoop.hh
+index 4d19ece0..f744166e 100644
+--- a/intern/ghost/GHOST_AndroidEventLoop.hh
++++ b/intern/ghost/GHOST_AndroidEventLoop.hh
+@@ -1,13 +1,11 @@
+ /* SPDX-FileCopyrightText: 2026 Blender Authors
+  * SPDX-License-Identifier: GPL-2.0-or-later */
+ #pragma once
+-#include <cstdint>
+ 
+ #ifdef __ANDROID__
+-/* Wait for native input/lifecycle readiness without consuming its android_poll_source. The outer
+- * Android loop processes that source before the next Blender iteration. Timers bound this wait. */
+-void GHOST_android_wait_for_events(int32_t timeout_us);
+ bool GHOST_android_is_drawable();
++/* Called by the native app thread once Blender initialization has finished. */
++void GHOST_android_report_editor_ready();
+ /* Called by the native app thread after confirmed frame acquisition device loss. */
+ void GHOST_android_report_gpu_loss();
+ #endif
+diff --git a/intern/ghost/GHOST_AndroidPoll.hh b/intern/ghost/GHOST_AndroidPoll.hh
+new file mode 100644
+index 00000000..f67914f9
+--- /dev/null
++++ b/intern/ghost/GHOST_AndroidPoll.hh
+@@ -0,0 +1,21 @@
++/* SPDX-FileCopyrightText: 2026 Blender Authors
++ *
++ * SPDX-License-Identifier: GPL-2.0-or-later */
++
++#pragma once
++
++#include <cmath>
++
++namespace ghost::android {
++
++/**
++ * A wait is only useful after an idle iteration. Window timers computed the budget before
++ * handlers and draws ran, so subtract the work already done and round for ALooper.
++ */
++inline int poll_timeout_ms(const int wait_us, const double elapsed_seconds, const bool drew_window)
++{
++  const double remaining_us = wait_us - elapsed_seconds * 1'000'000.0;
++  return !drew_window && remaining_us > 0.0 ? int(std::ceil(remaining_us / 1000.0)) : 0;
++}
++
++}  // namespace ghost::android
+diff --git a/intern/ghost/intern/GHOST_AndroidMain.cc b/intern/ghost/intern/GHOST_AndroidMain.cc
+index bcfd14b7..ceea2921 100644
+--- a/intern/ghost/intern/GHOST_AndroidMain.cc
++++ b/intern/ghost/intern/GHOST_AndroidMain.cc
+@@ -16,13 +16,17 @@
+ #include <android/log.h>
+ #include <android_native_app_glue.h>
+ #include <cerrno>
++#include <chrono>
+ #include <cstdio>
+ #include <cstdlib>
+ #include <jni.h>
++#include <mutex>
++#include <optional>
+ #include <pthread.h>
+ #include <string>
+ #include <sys/stat.h>
+ #include <unistd.h>
++#include <utility>
+ #include <vector>
+ 
+ /* Route Blender's stdout/stderr to logcat (tag "blender") so init/errors are
+@@ -145,11 +149,31 @@ namespace blender {
+ struct bContext;
+ /* Implemented in creator: runs Blender init + WM_main_entry, hands C back. */
+ int GHOST_android_launch(int argc, const char **argv);
+-void WM_main_loop_body(bContext *C);
++int WM_main_loop_body(bContext *C);
+ }  // namespace blender
+ 
+ static blender::bContext *g_context = nullptr;
+ static bool g_blender_launched = false;
++static bool g_window_has_focus = false;
++
++/* Protect the Java handoff and keep the looper valid while a UI thread wakes it. */
++static std::mutex g_event_mutex;
++static ALooper *g_event_looper = nullptr;
++static std::optional<std::string> g_launch_file;
++static std::vector<std::string> g_open_files;
++
++static void ghost_android_wake_locked()
++{
++  if (g_event_looper) {
++    ALooper_wake(g_event_looper);
++  }
++}
++
++static void ghost_android_wake_event_loop()
++{
++  std::scoped_lock lock(g_event_mutex);
++  ghost_android_wake_locked();
++}
+ 
+ namespace blender {
+ /* Called by the creator once init finished, to hand the context to the loop. */
+@@ -190,71 +214,52 @@ static std::vector<std::string> ghost_android_read_launch_args(android_app *app)
+   return args;
+ }
+ 
++static void ghost_android_start_editor(android_app *app, const std::string &open_file)
++{
++  /* Detailed Blender logging is opt-in via --log in blender_args.txt. Native window,
++   * launch, and failure diagnostics still go to the startup log and logcat. */
++  const std::vector<std::string> file_args = ghost_android_read_launch_args(app);
++  std::vector<const char *> argv = {"blender"};
++  for (const std::string &arg : file_args) {
++    argv.push_back(arg.c_str());
++  }
++  argv.push_back("--disable-crash-handler");
++  /* Give the initial file to Blender as an argument, in place of the startup scene. */
++  if (!open_file.empty()) {
++    argv.push_back(open_file.c_str());
++  }
++  for (const char *arg : argv) {
++    __android_log_print(ANDROID_LOG_INFO, "blender", "[BlenderAndroid] argv: %s", arg);
++  }
++
++  const auto start = std::chrono::steady_clock::now();
++  blender::GHOST_android_launch(int(argv.size()), argv.data());
++  const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
++      std::chrono::steady_clock::now() - start);
++  __android_log_print(
++      ANDROID_LOG_INFO, "blender", "[BlenderAndroid] editor init_ms=%lld", static_cast<long long>(elapsed.count()));
++  g_blender_launched = true;
++}
++
+ static void on_app_cmd(android_app *app, int32_t cmd)
+ {
+   switch (cmd) {
+     case APP_CMD_GAINED_FOCUS:
++      g_window_has_focus = true;
+       if (GHOST_ISystem::getSystem()) {
+         android_system()->handleWindowFocus(true);
+       }
+       break;
+ 
+     case APP_CMD_LOST_FOCUS:
++      g_window_has_focus = false;
+       if (GHOST_ISystem::getSystem()) {
+         android_system()->handleWindowFocus(false);
+       }
+       break;
+ 
+     case APP_CMD_INIT_WINDOW:
+-      if (!g_blender_launched) {
+-        /* Launch arguments come from blender_args.txt, whitespace separated, when that file
+-         * exists. A driver quirk on one device is diagnosed by toggling flags such as
+-         * --debug-gpu-force-workarounds or --log while watching logcat, and having to rebuild and
+-         * reinstall a 170 MB APK for each attempt makes that loop useless.
+-         *
+-         * Nothing is passed by default beyond --disable-crash-handler. There used to be a
+-         * --debug-gpu-force-workarounds here, added while bringing the port up to get past a
+-         * driver that refused compute
+-         * pipelines. That turned out to be the SPIR-V version the shaders were emitted as, which
+-         * is fixed at the source now, and the flag was making the viewport pay for it: taking the
+-         * forced path skips feature detection entirely and leaves dynamic rendering local read
+-         * off -- the one extension Blender enables specifically for Qualcomm, because reading
+-         * attachments from tile memory is what a deferred renderer needs on a tiler. Measured on
+-         * an S24 Ultra with a 292k vertex scene, turning it back on is worth 5-18% of the frame
+-         * while orbiting.
+-         *
+-         * The flag is still available through blender_args.txt when a driver needs it. */
+-        std::vector<std::string> file_args = ghost_android_read_launch_args(app);
+-        std::vector<const char *> argv;
+-        argv.push_back("blender");
+-        for (const std::string &arg : file_args) {
+-          argv.push_back(arg.c_str());
+-        }
+-        argv.push_back("--disable-crash-handler");
+-        /* Every category, because the log file is the only diagnostic channel a
+-         * user without adb has, and a second attempt to reproduce a startup
+-         * failure costs a round trip through that user. */
+-        argv.push_back("--log");
+-        argv.push_back("*");
+-        /* A .blend the system asked us to open, resolved by BlenderActivity before the
+-         * native thread started. As an argument it loads instead of the startup file.
+-         * Copied, since argv borrows the pointer and unsetenv below would free it. */
+-        std::string open_file;
+-        if (const char *env = getenv("BLENDER_ANDROID_OPEN_FILE")) {
+-          open_file = env;
+-        }
+-        if (!open_file.empty()) {
+-          argv.push_back(open_file.c_str());
+-        }
+-        for (const char *arg : argv) {
+-          __android_log_print(ANDROID_LOG_INFO, "blender", "[BlenderAndroid] argv: %s", arg);
+-        }
+-        blender::GHOST_android_launch(int(argv.size()), argv.data());
+-        /* A later tap arrives through onNewIntent and must not find a stale path. */
+-        unsetenv("BLENDER_ANDROID_OPEN_FILE");
+-        g_blender_launched = true;
+-      }
+-      else if (GHOST_ISystem::getSystem()) {
++      if (g_blender_launched && GHOST_ISystem::getSystem()) {
+         android_system()->handleNativeWindowInit(app);
+       }
+       break;
+@@ -301,8 +306,11 @@ extern "C" JNIEXPORT void JNICALL Java_org_blender_blender_BlenderActivity_nativ
+     return;
+   }
+   const char *utf = env->GetStringUTFChars(text, nullptr);
+-  system->handleTextInput(utf);
+-  env->ReleaseStringUTFChars(text, utf);
++  if (utf) {
++    system->handleTextInput(utf);
++    env->ReleaseStringUTFChars(text, utf);
++    ghost_android_wake_event_loop();
++  }
+ }
+ 
+ /* Called before the native activity starts, so the path is known by the time
+@@ -324,29 +332,48 @@ extern "C" JNIEXPORT void JNICALL Java_org_blender_blender_BlenderActivity_nativ
+ {
+   if (GHOST_SystemAndroid *system = android_system_if_ready()) {
+     system->handleJavaKeyEvent(keycode, action, meta_state);
++    ghost_android_wake_event_loop();
+   }
+ }
+ 
+-/* A .blend tapped in a file manager while Blender runs, from BlenderActivity.onNewIntent
+- * on the Android UI thread. */
+-extern "C" JNIEXPORT void JNICALL Java_org_blender_blender_BlenderActivity_nativeOpenMainFile(
+-    JNIEnv *env, jobject /*thiz*/, jstring path)
++static std::string ghost_android_path_from_java(JNIEnv *env, jstring path)
+ {
+-  GHOST_SystemAndroid *system = android_system_if_ready();
+-  if (!system || !path) {
+-    return;
++  const char *utf = path ? env->GetStringUTFChars(path, nullptr) : nullptr;
++  if (!utf) {
++    return {};
+   }
+-  const char *utf = env->GetStringUTFChars(path, nullptr);
+-  system->handleOpenMainFile(utf);
++  std::string result(utf);
+   env->ReleaseStringUTFChars(path, utf);
++  return result;
+ }
+ 
+-void GHOST_android_wait_for_events(int32_t timeout_us)
++extern "C" JNIEXPORT void JNICALL Java_org_blender_blender_BlenderActivity_nativeResetLaunch(
++    JNIEnv * /*env*/, jobject /*thiz*/)
+ {
+-  /* Polling readiness does not consume the command/input fd. Its source is processed by
+-   * android_main, keeping lifecycle changes outside an in-progress Blender iteration. */
+-  const int timeout_ms = timeout_us > 0 ? (timeout_us + 999) / 1000 : 0;
+-  ALooper_pollOnce(timeout_ms, nullptr, nullptr, nullptr);
++  std::scoped_lock lock(g_event_mutex);
++  g_launch_file.reset();
++  g_open_files.clear();
++}
++
++extern "C" JNIEXPORT void JNICALL Java_org_blender_blender_BlenderActivity_nativeRuntimeReady(
++    JNIEnv *env, jobject /*thiz*/, jstring path)
++{
++  std::scoped_lock lock(g_event_mutex);
++  g_launch_file = ghost_android_path_from_java(env, path);
++  ghost_android_wake_locked();
++}
++
++/* A .blend tapped in a file manager while Blender runs, from BlenderActivity.onNewIntent
++ * on the Android UI thread. */
++extern "C" JNIEXPORT void JNICALL Java_org_blender_blender_BlenderActivity_nativeOpenMainFile(
++    JNIEnv *env, jobject /*thiz*/, jstring path)
++{
++  std::string file = ghost_android_path_from_java(env, path);
++  if (!file.empty()) {
++    std::scoped_lock lock(g_event_mutex);
++    g_open_files.push_back(std::move(file));
++    ghost_android_wake_locked();
++  }
+ }
+ 
+ static bool android_can_draw(const android_app *app)
+@@ -366,27 +393,65 @@ extern "C" void android_main(struct android_app *app)
+   ghost_android_redirect_stdio();
+   ghost_android_tempdir_set(app);
+   GHOST_SystemAndroid::setAndroidApp(app);
++  g_window_has_focus = false;
+   app->onAppCmd = on_app_cmd;
+   app->onInputEvent = on_input_event;
++  {
++    std::scoped_lock lock(g_event_mutex);
++    g_event_looper = app->looper;
++  }
+ 
++  int timeout_ms = 0;
+   while (!app->destroyRequested) {
+-    int events;
+-    android_poll_source *source;
+-    /* Background jobs and timers still run at a lower rate while UI drawing is paused.
+-     * Native input/lifecycle fds wake this wait immediately. */
+-    int timeout = g_context ? (android_can_draw(app) ? 0 : 100) : -1;
+-    while (ALooper_pollOnce(timeout, nullptr, &events, (void **)&source) >= 0) {
+-      if (source) {
+-        source->process(app, source);
++    /* Block once, then drain ready commands without another wait. Bound the drain so
++     * an input stream cannot indefinitely delay Blender's own jobs and drawing. */
++    for (int i = 0; i < 16 && !app->destroyRequested; i++) {
++      void *data = nullptr;
++      if (ALooper_pollOnce(i == 0 ? timeout_ms : 0, nullptr, nullptr, &data) < 0) {
++        break;
+       }
+-      if (app->destroyRequested) {
+-        return;
++      if (auto *source = static_cast<android_poll_source *>(data)) {
++        source->process(app, source);
+       }
+-      timeout = g_context ? (android_can_draw(app) ? 0 : 100) : -1;
++    }
++    if (app->destroyRequested) {
++      break;
+     }
+ 
+-    if (g_context) {
+-      blender::WM_main_loop_body(g_context);
++    /* The worker may finish before the surface exists, or while permissions pause the
++     * Activity. Start only after both runtime installation and the resume/window callbacks. */
++    if (app->window && app->activityState == APP_CMD_RESUME) {
++      std::optional<std::string> open_file;
++      {
++        std::scoped_lock lock(g_event_mutex);
++        open_file.swap(g_launch_file);
++      }
++      if (open_file) {
++        if (!g_blender_launched) {
++          ghost_android_start_editor(app, *open_file);
++          if (g_window_has_focus && GHOST_ISystem::getSystem()) {
++            android_system()->handleWindowFocus(true);
++          }
++        }
++        else if (!open_file->empty() && GHOST_ISystem::getSystem()) {
++          android_system()->handleOpenMainFile(open_file->c_str());
++        }
++        GHOST_android_report_editor_ready();
++      }
++      if (g_context && GHOST_ISystem::getSystem()) {
++        std::vector<std::string> open_files;
++        {
++          std::scoped_lock lock(g_event_mutex);
++          open_files.swap(g_open_files);
++        }
++        for (const std::string &file : open_files) {
++          android_system()->handleOpenMainFile(file.c_str());
++        }
++      }
+     }
++    timeout_ms = g_context ? blender::WM_main_loop_body(g_context) : -1;
+   }
++
++  std::scoped_lock lock(g_event_mutex);
++  g_event_looper = nullptr;
+ }
+diff --git a/intern/ghost/intern/GHOST_SystemAndroid.cc b/intern/ghost/intern/GHOST_SystemAndroid.cc
+index f1cddf3a..89154aa4 100644
+--- a/intern/ghost/intern/GHOST_SystemAndroid.cc
++++ b/intern/ghost/intern/GHOST_SystemAndroid.cc
+@@ -1193,6 +1193,11 @@ static GHOST_TSuccess android_call_activity_void(android_app *app, const char *m
+   return GHOST_kSuccess;
+ }
+ 
++void GHOST_android_report_editor_ready()
++{
++  android_call_activity_void(g_android_app, "onBlenderReady");
++}
++
+ void GHOST_android_report_gpu_loss()
+ {
+   android_call_activity_void(g_android_app, "reportGpuDeviceLost");
+diff --git a/scripts/startup/bl_ui/space_userpref.py b/scripts/startup/bl_ui/space_userpref.py
+index 065babc6..ab8fb510 100644
+--- a/scripts/startup/bl_ui/space_userpref.py
++++ b/scripts/startup/bl_ui/space_userpref.py
+@@ -1120,6 +1120,8 @@ class USERPREF_PT_viewport_quality(ViewportPanel, CenterAlignMixIn, Panel):
+         system = prefs.system
+ 
+         col = layout.column()
++        if hasattr(system, "android_viewport_pixel_size"):
++            col.prop(system, "android_viewport_pixel_size")
+         col.prop(system, "viewport_aa")
+ 
+         col = layout.column(heading="Smooth Wires")
+diff --git a/source/blender/blenkernel/intern/scene.cc b/source/blender/blenkernel/intern/scene.cc
+index aa04eeda..2ab14c72 100644
+--- a/source/blender/blenkernel/intern/scene.cc
++++ b/source/blender/blenkernel/intern/scene.cc
+@@ -14,6 +14,10 @@
+ #include <cstring>
+ #include <optional>
+ 
++#ifdef __ANDROID__
++#  include <unistd.h>
++#endif
++
+ #include "MEM_guardedalloc.h"
+ 
+ #include "DNA_anim_types.h"
+@@ -3182,10 +3186,28 @@ void BKE_render_resolution(const RenderData *r, const bool use_crop, int *r_widt
+ 
+ int BKE_render_preview_pixel_size(const RenderData *r)
+ {
+-  if (r->preview_pixel_size == 0) {
+-    return (U.pixelsize > 1.5f) ? 2 : 1;
+-  }
+-  return r->preview_pixel_size;
++  if (r->preview_pixel_size != 0) {
++    return r->preview_pixel_size;
++  }
++#ifdef __ANDROID__
++  if (ELEM(U.android_viewport_pixel_size, 1, 2, 4)) {
++    return U.android_viewport_pixel_size;
++  }
++  /* Base GPU workload on RAM, independently of font DPI or Blender's interface presets.
++   * Phones with under 6 GiB share a tighter memory budget between CPU and GPU. */
++  static const int automatic_pixel_size = []() {
++    const long pages = sysconf(_SC_PHYS_PAGES);
++    const long page_size = sysconf(_SC_PAGE_SIZE);
++    if (pages <= 0 || page_size <= 0) {
++      return 2;
++    }
++    const uint64_t bytes = uint64_t(pages) * uint64_t(page_size);
++    return bytes < (6ull << 30) ? 2 : 1;
++  }();
++  return automatic_pixel_size;
++#else
++  return (U.pixelsize > 1.5f) ? 2 : 1;
++#endif
+ }
+ 
+ /******************** multiview *************************/
+diff --git a/source/blender/makesdna/DNA_userdef_types.h b/source/blender/makesdna/DNA_userdef_types.h
+index bea45022..28a2407c 100644
+--- a/source/blender/makesdna/DNA_userdef_types.h
++++ b/source/blender/makesdna/DNA_userdef_types.h
+@@ -594,6 +594,7 @@ enum eUserpref_TempSpaceDisplayType : char {
+ #  define USER_RENDER_DISPLAY_DEFAULT USER_RENDER_DISPLAY_SCREEN
+ #  define USER_TEMP_SPACE_DISPLAY_DEFAULT USER_TEMP_SPACE_DISPLAY_FULLSCREEN
+ #  define USER_UI_SCALE_DEFAULT 1.1f
++#  define USER_VIEWPORT_AA_DEFAULT 1
+ #  define USER_BORDER_WIDTH_DEFAULT 4
+ #  define USER_PRESSURE_THRESHOLD_MAX_DEFAULT USER_PRESSURE_THRESHOLD_MAX_ANDROID
+ #  define USER_PRESSURE_SOFTNESS_DEFAULT 0.0f
+@@ -601,6 +602,7 @@ enum eUserpref_TempSpaceDisplayType : char {
+ #  define USER_RENDER_DISPLAY_DEFAULT USER_RENDER_DISPLAY_WINDOW
+ #  define USER_TEMP_SPACE_DISPLAY_DEFAULT USER_TEMP_SPACE_DISPLAY_WINDOW
+ #  define USER_UI_SCALE_DEFAULT 1.0f
++#  define USER_VIEWPORT_AA_DEFAULT 8
+ #  define USER_BORDER_WIDTH_DEFAULT 2
+ #  define USER_PRESSURE_THRESHOLD_MAX_DEFAULT 1.0f
+ #  define USER_PRESSURE_SOFTNESS_DEFAULT 0.0f
+@@ -1090,7 +1092,9 @@ struct UserDef {
+ 
+   /** Android interface scale as a percentage. Zero uses the Desktop preset. */
+   short android_ui_scale = 0;
+-  char _pad8[2] = {};
++  /** Android default pixel size for rendered viewports. Zero is device automatic. */
++  char android_viewport_pixel_size = 0;
++  char _pad8[1] = {};
+   /**
+    * Experimental flag for app-templates to make changes to behavior
+    * which are outside the scope of typical preferences.
+@@ -1368,7 +1372,7 @@ struct UserDef {
+ 
+   eUserpref_FactorDisplay factor_display_type = USER_FACTOR_AS_FACTOR;
+ 
+-  char viewport_aa = 8;
++  char viewport_aa = USER_VIEWPORT_AA_DEFAULT;
+ 
+   eUserpref_RenderDisplayType render_display_type = USER_RENDER_DISPLAY_DEFAULT;
+   eUserpref_TempSpaceDisplayType filebrowser_display_type = USER_TEMP_SPACE_DISPLAY_DEFAULT;
+diff --git a/source/blender/makesrna/intern/rna_userdef.cc b/source/blender/makesrna/intern/rna_userdef.cc
+index d73b571b..c854a5de 100644
+--- a/source/blender/makesrna/intern/rna_userdef.cc
++++ b/source/blender/makesrna/intern/rna_userdef.cc
+@@ -459,9 +459,8 @@ static double rna_userdef_android_ui_save(uintptr_t /*uuid*/, void * /*data*/)
+   return -1.0;
+ }
+ 
+-static void rna_userdef_android_ui_update(Main *bmain, Scene *scene, PointerRNA *ptr)
++static void rna_userdef_android_schedule_save()
+ {
+-  rna_userdef_gpu_and_text_update(bmain, scene, ptr);
+   if (rna_userdef_android_ui_auto_save()) {
+     /* Android may kill the process without a Blender quit. Save after slider edits settle. */
+     const uintptr_t id = reinterpret_cast<uintptr_t>(rna_userdef_android_ui_save);
+@@ -469,6 +468,18 @@ static void rna_userdef_android_ui_update(Main *bmain, Scene *scene, PointerRNA
+     BLI_timer_register(id, rna_userdef_android_ui_save, nullptr, nullptr, 0.75, true);
+   }
+ }
++
++static void rna_userdef_android_ui_update(Main *bmain, Scene *scene, PointerRNA *ptr)
++{
++  rna_userdef_gpu_and_text_update(bmain, scene, ptr);
++  rna_userdef_android_schedule_save();
++}
++
++static void rna_userdef_android_viewport_update(Main *bmain, Scene *scene, PointerRNA *ptr)
++{
++  rna_userdef_update(bmain, scene, ptr);
++  rna_userdef_android_schedule_save();
++}
+ #  endif
+ 
+ static void rna_userdef_screen_update(Main * /*bmain*/, Scene * /*scene*/, PointerRNA * /*ptr*/)
+@@ -6577,8 +6588,30 @@ static void rna_def_userdef_system(BlenderRNA *brna)
+       "Display sidebar tabs in a compact size that shows icons when available");
+   RNA_def_property_update(prop, 0, "rna_userdef_update_compact_tabs");
+ 
++#ifdef WITH_ANDROID_UI_SCALE
++  static const EnumPropertyItem android_preview_pixel_sizes[] = {
++      {0, "AUTO", 0, "Automatic", "Use half resolution on Android devices with under 6 GiB of RAM"},
++      {1, "FULL", 0, "Full", "Render the preview at full viewport resolution"},
++      {2, "HALF", 0, "Half", "Render half as many pixels on each axis"},
++      {4, "QUARTER", 0, "Quarter", "Render one quarter as many pixels on each axis"},
++      {0, nullptr, 0, nullptr, nullptr},
++  };
++  prop = RNA_def_property(srna, "android_viewport_pixel_size", PROP_ENUM, PROP_NONE);
++  RNA_def_property_enum_items(prop, android_preview_pixel_sizes);
++  RNA_def_property_enum_default(prop, 0);
++  RNA_def_property_ui_text(
++      prop,
++      "Rendered Preview Resolution",
++      "Default resolution of interactive EEVEE and Cycles previews when the scene uses Automatic");
++  RNA_def_property_clear_flag(prop, PROP_ANIMATABLE);
++  RNA_def_property_update(prop, 0, "rna_userdef_android_viewport_update");
++#endif
++
+   prop = RNA_def_property(srna, "viewport_aa", PROP_ENUM, PROP_NONE);
+   RNA_def_property_enum_items(prop, rna_enum_userdef_viewport_aa_items);
++#ifdef WITH_ANDROID_UI_SCALE
++  RNA_def_property_enum_default(prop, SCE_DISPLAY_AA_FXAA);
++#endif
+   RNA_def_property_ui_text(
+       prop, "Viewport Anti-Aliasing", "Method of anti-aliasing in 3d viewport");
+   RNA_def_property_clear_flag(prop, PROP_ANIMATABLE);
+diff --git a/source/blender/windowmanager/WM_api.hh b/source/blender/windowmanager/WM_api.hh
+index e067ca4e..fbffeef5 100644
+--- a/source/blender/windowmanager/WM_api.hh
++++ b/source/blender/windowmanager/WM_api.hh
+@@ -170,7 +170,8 @@ void WM_main(bContext *C) ATTR_NORETURN;
+  * Call #WM_main_entry once, then #WM_main_loop_body per frame.
+  */
+ void WM_main_entry(bContext *C);
+-void WM_main_loop_body(bContext *C);
++/* Returns an event wait timeout in milliseconds on Android, zero on other platforms. */
++int WM_main_loop_body(bContext *C);
+ 
+ /**
+  * Show the splash screen as needed on startup.
+diff --git a/source/blender/windowmanager/intern/wm.cc b/source/blender/windowmanager/intern/wm.cc
+index 768d3dfe..926a7aac 100644
+--- a/source/blender/windowmanager/intern/wm.cc
++++ b/source/blender/windowmanager/intern/wm.cc
+@@ -24,6 +24,10 @@
+ #include "BLI_ghash.hh"
+ #include "BLI_listbase.hh"
+ #include "BLI_string_utf8.hh"
++#ifdef __ANDROID__
++#  include "BLI_time.hh"
++#  include "GHOST_AndroidPoll.hh"
++#endif
+ #include "BLI_utildefines.hh"
+ 
+ #include "BLT_translation.hh"
+@@ -631,10 +635,13 @@ void WM_main_entry(bContext *C)
+   wm_event_do_refresh_wm_and_depsgraph(C);
+ }
+ 
+-void WM_main_loop_body(bContext *C)
++int WM_main_loop_body(bContext *C)
+ {
++#ifdef __ANDROID__
++  const double begin = BLI_time_now_seconds();
++#endif
+   /* Get events from ghost, handle window events, add to window queues. */
+-  wm_window_events_process(C);
++  [[maybe_unused]] const int wait_us = wm_window_events_process(C);
+ 
+   /* Per window, all events to the window, screen, area and region handlers. */
+   wm_event_do_handlers(C);
+@@ -643,9 +650,14 @@ void WM_main_loop_body(bContext *C)
+   wm_event_do_notifiers(C);
+ 
+   /* Execute cached changes draw. */
+-  wm_draw_update(C);
++  [[maybe_unused]] const bool drew_window = wm_draw_update(C);
+ 
+   PRF_frame_mark;
++#ifdef __ANDROID__
++  return ghost::android::poll_timeout_ms(wait_us, BLI_time_now_seconds() - begin, drew_window);
++#else
++  return 0;
++#endif
+ }
+ 
+ void WM_main(bContext *C)
+diff --git a/source/blender/windowmanager/intern/wm_draw.cc b/source/blender/windowmanager/intern/wm_draw.cc
+index 21311b5b..ffd7dd51 100644
+--- a/source/blender/windowmanager/intern/wm_draw.cc
++++ b/source/blender/windowmanager/intern/wm_draw.cc
+@@ -1714,11 +1714,11 @@ void WM_paint_cursor_tag_redraw(wmWindow *win, ARegion * /*region*/)
+   }
+ }
+ 
+-void wm_draw_update(bContext *C)
++bool wm_draw_update(bContext *C)
+ {
+ #ifdef __ANDROID__
+   if (!GHOST_android_is_drawable()) {
+-    return;
++    return false;
+   }
+ #endif
+   PRF_scope(ProfileCategory::Draw);
+@@ -1726,6 +1726,7 @@ void wm_draw_update(bContext *C)
+   Main *bmain = CTX_data_main(C);
+   wmWindowManager *wm = CTX_wm_manager(C);
+   const bool rna_disallow_writes = true;
++  bool drew_window = false;
+ 
+   CTX_rna_disallow_write_set_p(C, &rna_disallow_writes);
+ 
+@@ -1770,6 +1771,7 @@ void wm_draw_update(bContext *C)
+       wm_draw_update_clear_window(C, &win);
+ 
+       wm_window_swap_buffer_release(&win);
++      drew_window = true;
+       PRF_frame_mark_end("Window Drawing"_ustr);
+     }
+   }
+@@ -1795,6 +1797,7 @@ void wm_draw_update(bContext *C)
+   GPU_context_main_unlock();
+ 
+   CTX_rna_disallow_write_set_p(C, nullptr);
++  return drew_window;
+ }
+ 
+ void wm_draw_region_clear(wmWindow *win, ARegion * /*region*/)
+diff --git a/source/blender/windowmanager/intern/wm_window.cc b/source/blender/windowmanager/intern/wm_window.cc
+index fef099bf..db25b330 100644
+--- a/source/blender/windowmanager/intern/wm_window.cc
++++ b/source/blender/windowmanager/intern/wm_window.cc
+@@ -2283,7 +2283,7 @@ static bool wm_window_timers_process(const bContext *C, int *sleep_us_p)
+   return has_event;
+ }
+ 
+-void wm_window_events_process(const bContext *C)
++int wm_window_events_process(const bContext *C)
+ {
+   PRF_scope(ProfileCategory::Core);
+   BLI_assert(BLI_thread_is_main());
+@@ -2297,11 +2297,12 @@ void wm_window_events_process(const bContext *C)
+ 
+   wm_jobs_handle_finished(C);
+ 
+-  /* When there is no event, sleep 5 milliseconds not to use too much CPU when idle. */
+ #ifdef __ANDROID__
+-  /* Native input wakes the looper immediately; timers can shorten this idle budget. */
+-  const int sleep_us_default = 16000;
++  /* The outer loop waits after dispatch, jobs and drawing. Keep ticking timers in the
++   * background at a lower rate. Lifecycle and input can wake either wait immediately. */
++  const int sleep_us_default = GHOST_android_is_drawable() ? 16000 : 100000;
+ #else
++  /* Avoid busy polling when idle. */
+   const int sleep_us_default = 5000;
+ #endif
+   int sleep_us = has_event ? 0 : sleep_us_default;
+@@ -2317,11 +2318,12 @@ void wm_window_events_process(const bContext *C)
+    * events are typically generated from a timer that runs in the main loop. */
+   if ((has_event == false) && (sleep_us != 0) && !(G.f & G_FLAG_EVENT_SIMULATE)) {
+ #ifdef __ANDROID__
+-    GHOST_android_wait_for_events(sleep_us);
++    return sleep_us;
+ #else
+     BLI_time_sleep_precise_us(sleep_us);
+ #endif
+   }
++  return 0;
+ }
+ 
+ /** \} */
+diff --git a/source/blender/windowmanager/wm_draw.hh b/source/blender/windowmanager/wm_draw.hh
+index 9b185e95..91a0cb14 100644
+--- a/source/blender/windowmanager/wm_draw.hh
++++ b/source/blender/windowmanager/wm_draw.hh
+@@ -29,7 +29,7 @@ struct wmDrawBuffer {
+ 
+ /* `wm_draw.cc` */
+ 
+-void wm_draw_update(bContext *C);
++bool wm_draw_update(bContext *C);
+ void wm_draw_region_clear(wmWindow *win, ARegion *region);
+ void wm_draw_region_blend(ARegion *region, int view, bool blend);
+ void wm_draw_region_test(bContext *C, ScrArea *area, ARegion *region);
+diff --git a/source/blender/windowmanager/wm_window.hh b/source/blender/windowmanager/wm_window.hh
+index e7917c49..9fbca8fd 100644
+--- a/source/blender/windowmanager/wm_window.hh
++++ b/source/blender/windowmanager/wm_window.hh
+@@ -99,7 +99,8 @@ void wm_window_ghostwindows_ensure(wmWindowManager *wm);
+  * (after loading a new file) in the unlikely event a window couldn't be created.
+  */
+ void wm_window_ghostwindows_remove_invalid(bContext *C, wmWindowManager *wm);
+-void wm_window_events_process(const bContext *C);
++/* On Android the return value is the suggested wait in microseconds. Desktop waits here. */
++int wm_window_events_process(const bContext *C);
+ 
+ void wm_window_clear_drawable(wmWindowManager *wm);
+ void wm_window_make_drawable(wmWindowManager *wm, wmWindow *win);

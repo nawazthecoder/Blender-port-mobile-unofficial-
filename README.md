@@ -4,7 +4,11 @@ Android ARM64 port of the official **Blender 5.3.0 stable** source, using the
 unofficial simfeo Android backend and the phone controls/fixes developed here.
 Not affiliated with the Blender Foundation.
 
-**Status: experimental Android port, revision 18 (5.3.0-android.18).**
+**Status: experimental Android port, revision 19 source (5.3.0-android.19).**
+
+Revision 19 moves runtime preparation off the Android UI thread and removes
+idle waits before active redraws. It also adds an Android-only rendered
+viewport resolution setting. See [performance preview](docs/ANDROID_PERFORMANCE.md).
 
 Revision 18 makes the native Blender interface compact by default. In
 **Edit > Preferences > Interface > Display**, choose **Desktop**, **Balanced**
@@ -15,7 +19,7 @@ Revision 17's Shading entry policy starts eligible Mali and low-memory
 devices in Solid mode, disables automatic node previews and the viewport
 compositor, and gives a restart notice for confirmed Vulkan frame-acquisition
 device loss. The Redmi 13C 5G retest of revision 17 reported the Shading
-freeze was resolved. Revision 18 retains the policy and needs its own phone
+freeze was resolved. Revision 19 retains the policy and needs its own phone
 retest. See [graphics stability](docs/GRAPHICS_STABILITY.md).
 
 The new source lock uses official tag `v5.3.0`, commit
@@ -42,11 +46,9 @@ retained and adapted to 5.3's Vulkan resource tracking and Volk dispatch.
 Use **Actions → Build Blender 5.3.0 Full Android Editor**. The workflow checks out
 the locked stable commit, validates/applies the patch, fetches pinned host and
 Android libraries, builds the new Android dependencies, then compiles the full
-native editor. Download `blender-5.3.0-android-full-arm64` only from a successful
-run. Build logs and dependency/compiler progress are preserved after failures.
-Updating the legacy package requires its original signing identity. The
-separate **Publish Blender Android Preview 18** workflow compiles and verifies
-the standalone APK for GitHub Releases.
+native editor. Download `blender-5.3.0-preview19-verified` from a successful run.
+The workflow preserves logs and build progress after failures. For an update
+to the legacy package, its original certificate is required.
 
 To prepare source locally:
 
@@ -64,16 +66,15 @@ Linux x86-64 build host. The generated APK targets Android ARM64.
 
 ## Installation and verification
 
-**Blender Preview 18** uses package `org.blender.androidport.preview18` and
-installs alongside the separate revision 17 package. The revision 17 key was
-discarded after publication, so each preview has its own signing certificate
-and private preferences. Download the verified ARM64 APK and provenance from
+**Blender Preview 19** uses package `org.blender.androidport.preview19` and
+installs alongside Preview 18. Each preview has a separate signing certificate
+and private preferences. The revision 18 package remains available on
 [GitHub Releases](https://github.com/nawazthecoder/Blender-port-mobile-unofficial-/releases).
 
 A successful package audit checks native ARM64 ELF dependencies, runtime/LFS
 assets, package identity and the signing certificate. Phone verification of
 rendering, Shading, input and preferences is tracked separately. See the
-[device checklist](docs/ANDROID_UI_SCALING.md#physical-device-checklist).
+[device checklist](docs/ANDROID_PERFORMANCE.md#verify-on-a-phone).
 
 Blender and these Android modifications are GPL-2.0-or-later. CI includes the
 corresponding source patch, source lock and license files with validated APKs.

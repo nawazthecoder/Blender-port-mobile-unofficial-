@@ -1,18 +1,27 @@
 name: Build Blender 5.3.0 Full Android Editor
 on:
   workflow_dispatch:
+    inputs:
+      legacy_update:
+        description: Use the original Blender Android package and certificate
+        type: boolean
+        default: false
   pull_request:
     paths:
       - ".github/workflows/real-blender-native.yml"
       - "config/blender-android.json"
       - "patches/**"
+      - "release/preview19/**"
       - "scripts/**"
+      - "tests/**"
   push:
     branches: [main]
     paths:
       - '.github/workflows/real-blender-native.yml'
       - 'config/blender-android.json'
       - 'patches/**'
+      - 'release/preview19/**'
+      - 'tests/android_*'
       - 'scripts/prepare_stable_android.py'
       - 'scripts/fetch_native_dependencies.sh'
       - 'scripts/check_android_apk.py'
@@ -38,6 +47,7 @@ jobs:
       CCACHE_BASEDIR: ${{ github.workspace }}
       CCACHE_COMPILERCHECK: content
       CCACHE_MAXSIZE: 2G
+      BLENDER_LEGACY_UPDATE: ${{ inputs.legacy_update && '1' || '0' }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -55,6 +65,13 @@ jobs:
         run: python3 -m unittest discover -s tests -p 'test_*.py' -v
       - name: Prepare locked stable Blender and Android backport
         run: python3 user-repo/scripts/prepare_stable_android.py blender-source
+      - name: Prepare separate Preview 19 package
+        if: env.BLENDER_LEGACY_UPDATE != '1'
+        run: |
+          set -euo pipefail
+          (cd user-repo/release/preview19 && sha256sum --check SHA256SUMS)
+          git -C blender-source apply --check --index ../user-repo/release/preview19/standalone-19.patch
+          git -C blender-source apply --index ../user-repo/release/preview19/standalone-19.patch
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -73,6 +90,8 @@ jobs:
         run: python3 user-repo/tests/android_virtual_mouse_smoke.py blender-source
       - name: Check desktop and Android UI scale and preference behavior
         run: python3 user-repo/tests/android_ui_scale_smoke.py blender-source
+      - name: Check Android runtime extraction time and recovery
+        run: python3 user-repo/tests/android_runtime_install_smoke.py blender-source
       - uses: android-actions/setup-android@v4
         with:
           packages: ''
@@ -81,6 +100,10 @@ jobs:
           sdkmanager --channel=3 "ndk;$ANDROID_NDK_VERSION" \
             "platforms;android-35" "build-tools;35.0.1" "platform-tools"
           test -f "$ANDROID_HOME/ndk/$ANDROID_NDK_VERSION/build/cmake/android.toolchain.cmake"
+      - name: Check Android event loop and viewport policy
+        run: >-
+          python3 user-repo/tests/android_performance_smoke.py blender-source
+          --ndk "$ANDROID_HOME/ndk/$ANDROID_NDK_VERSION"
       - name: Restore pinned library payloads
         id: deps-cache
         uses: actions/cache/restore@v4
@@ -147,6 +170,7 @@ jobs:
           python3 user-repo/tests/android_submission_lifetime_smoke.py blender-source --vulkan-include blender_build_android/lib/vulkan_headers/include --negative-control
       # Public development signing identity, retained for installable future updates.
       - name: Restore Android port development signing key
+        if: env.BLENDER_LEGACY_UPDATE == '1'
         id: signing-cache
         uses: actions/cache/restore@v4
         with:
@@ -181,46 +205,86 @@ jobs:
           ANDROID_HOST_CXX: clang++-18
         run: |
           set -euo pipefail
+          if [ "$BLENDER_LEGACY_UPDATE" != 1 ]; then
+            umask 077
+            keydir="$(mktemp -d "${RUNNER_TEMP}/blender-preview19.XXXXXX")"
+            trap 'rm -rf -- "$keydir"' EXIT
+            export PREVIEW_KEY_PASSWORD="$(openssl rand -hex 32)"
+            echo "::add-mask::$PREVIEW_KEY_PASSWORD"
+            export BLENDER_ANDROID_KEYSTORE="$keydir/preview19.p12"
+            export BLENDER_ANDROID_KEY_ALIAS=preview19
+            export BLENDER_ANDROID_KEYSTORE_PASS=PREVIEW_KEY_PASSWORD
+            keytool -genkeypair -storetype PKCS12 -keystore "$BLENDER_ANDROID_KEYSTORE" \
+              -storepass:env PREVIEW_KEY_PASSWORD -keypass:env PREVIEW_KEY_PASSWORD \
+              -alias preview19 -keyalg RSA -keysize 3072 -validity 10000 \
+              -dname 'CN=Blender Android Preview 19,O=Unofficial Android Port' >/dev/null
+            keytool -exportcert -keystore "$BLENDER_ANDROID_KEYSTORE" \
+              -storepass:env PREVIEW_KEY_PASSWORD -alias preview19 | sha256sum | cut -d' ' -f1 \
+              > ../preview-signing-certificate.sha256
+          fi
           python3 build_files/android/build.py full 2>&1 | tee build.log
           test -s ../blender_build_android/build_android_full/lib/libblender.so
+          rna=../blender_build_android/build_android_full/source/blender/makesrna/intern/rna_userdef_gen.cc
+          grep -Fq 'rna_userdef_android_viewport_update' "$rna"
       - name: Validate full native APK and preserve build provenance
         run: |
           set -euo pipefail
           mkdir -p artifacts
-          cp blender_build_android/android_apk_stage_full/blender-full.apk artifacts/blender-5.3.0-android-full.apk
-          python3 user-repo/scripts/check_android_apk.py artifacts/blender-5.3.0-android-full.apk \
-            --readelf "$ANDROID_HOME/ndk/$ANDROID_NDK_VERSION/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf" \
+          apk=blender-5.3.0-android.19-preview-arm64.apk
+          if [ "$BLENDER_LEGACY_UPDATE" = 1 ]; then
+            apk=blender-5.3.0-android-full.apk
+          fi
+          cp blender_build_android/android_apk_stage_full/blender-full.apk "artifacts/$apk"
+          readelf="$ANDROID_HOME/ndk/$ANDROID_NDK_VERSION/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf"
+          python3 user-repo/scripts/check_android_apk.py "artifacts/$apk" \
+            --readelf "$readelf" \
             --report artifacts/package-audit.json
-          "$ANDROID_HOME/build-tools/35.0.1/apksigner" verify --verbose artifacts/blender-5.3.0-android-full.apk
-          "$ANDROID_HOME/build-tools/35.0.1/aapt2" dump badging artifacts/blender-5.3.0-android-full.apk > artifacts/apk-identity.txt
+          "$readelf" --dyn-syms --wide blender_build_android/build_android_full/lib/libblender.so > native-symbols.txt
+          grep -Fq 'Java_org_blender_blender_BlenderActivity_nativeRuntimeReady' native-symbols.txt
+          "$ANDROID_HOME/build-tools/35.0.1/apksigner" verify --verbose "artifacts/$apk"
+          "$ANDROID_HOME/build-tools/35.0.1/aapt2" dump badging "artifacts/$apk" > artifacts/apk-identity.txt
+          "$ANDROID_HOME/build-tools/35.0.1/apksigner" verify --print-certs "artifacts/$apk" > artifacts/signing-certificate.txt
           python3 - <<'PYCODE'
-          from pathlib import Path
-          identity = Path('artifacts/apk-identity.txt').read_text()
-          assert "package: name='org.blender.androidport'" in identity, identity[:500]
-          assert "versionCode='5030018'" in identity, identity[:500]
-          assert "versionName='5.3.0-android.18'" in identity, identity[:500]
-          assert "application-label:'Blender Android'" in identity, identity[:500]
-          PYCODE
-          "$ANDROID_HOME/build-tools/35.0.1/apksigner" verify --print-certs artifacts/blender-5.3.0-android-full.apk > artifacts/signing-certificate.txt
-          python3 - <<'PYCODE'
-          from pathlib import Path
+          import os
+          import json
           import re
+          from pathlib import Path
+
+          legacy = os.environ['BLENDER_LEGACY_UPDATE'] == '1'
+          lock = json.loads(Path('user-repo/config/blender-android.json').read_text())
+          variant = json.loads(Path('user-repo/release/preview19/variant.json').read_text())
+          assert lock['port_revision'] == variant['port_revision'] == 19
+          assert lock['source_commit'] == variant['source_commit']
+          identity = Path('artifacts/apk-identity.txt').read_text()
+          package = variant['legacy_package_id'] if legacy else variant['package_id']
+          label = 'Blender Android' if legacy else variant['application_label']
+          assert f"package: name='{package}'" in identity, identity[:500]
+          assert f"versionCode='{variant['version_code']}'" in identity, identity[:500]
+          assert f"versionName='{variant['version_name']}'" in identity, identity[:500]
+          assert f"application-label:'{label}'" in identity, identity[:500]
           certificate = Path('artifacts/signing-certificate.txt').read_text()
           actual = re.search(r'Signer #1 certificate SHA-256 digest: ([0-9a-fA-F]+)', certificate).group(1).lower()
-          expected = Path('user-repo/config/android-development-certificate.sha256').read_text().strip()
-          assert actual == expected, 'Signing identity changed: this APK would not update Blender Android'
+          legacy_fingerprint = Path('user-repo/config/android-development-certificate.sha256').read_text().strip()
+          expected = legacy_fingerprint if legacy else Path('preview-signing-certificate.sha256').read_text().strip()
+          assert re.fullmatch(r'[0-9a-f]{64}', expected) and actual == expected, 'Signing identity mismatch'
+          assert legacy or actual != legacy_fingerprint, 'The preview must have a separate identity'
           PYCODE
           cp user-repo/docs/GRAPHICS_STABILITY.md artifacts/
           cp user-repo/docs/VIRTUAL_MOUSE.md artifacts/
+          cp user-repo/docs/ANDROID_PERFORMANCE.md artifacts/
           cp user-repo/config/blender-android.json artifacts/source-lock.json
+          if [ "$BLENDER_LEGACY_UPDATE" != 1 ]; then
+            cp user-repo/release/preview19/variant.json artifacts/preview-variant.json
+            cp preview-signing-certificate.sha256 artifacts/
+          fi
           git -C user-repo rev-parse HEAD > artifacts/port-repository-commit.txt
           cp user-repo/docs/NATIVE_BLENDER_ANDROID.md artifacts/SOURCE-AND-STATUS.md
           cp user-repo/tests/blender_runtime_smoke.py artifacts/
           cp -R blender-source/release/license artifacts/licenses
-          (cd artifacts && sha256sum blender-5.3.0-android-full.apk > SHA256SUMS)
+          (cd artifacts && sha256sum "$apk" > SHA256SUMS)
           git -C blender-source diff --cached --binary > artifacts/corresponding-source.patch
       - name: Save development signing identity after package validation
-        if: success() && steps.signing-cache.outputs.cache-hit != 'true'
+        if: success() && env.BLENDER_LEGACY_UPDATE == '1' && steps.signing-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
           path: blender_build_android/android-debug.keystore
@@ -281,7 +345,7 @@ jobs:
       - name: Upload full Blender APK only after package validation
         uses: actions/upload-artifact@v4
         with:
-          name: blender-5.3.0-android-full-arm64
+          name: ${{ inputs.legacy_update && 'blender-5.3.0-android-full-arm64' || 'blender-5.3.0-preview19-verified' }}
           path: artifacts/
           if-no-files-found: error
           retention-days: 14
