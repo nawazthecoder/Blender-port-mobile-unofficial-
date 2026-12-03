@@ -1,0 +1,13 @@
+{
+  "port_revision": 17,
+  "source_commit": "02f0899d78e374b63e7181d9061e1f7ab03419cc",
+  "package_id": "org.blender.androidport.preview17",
+  "application_label": "Blender Preview 17",
+  "version_name": "5.3.0-android.17",
+  "version_code": 5030017,
+  "patch": "standalone-17.patch",
+  "patch_sha256": "54235a229c76bc77653abc8996e47875d3aac8eb78fba6c6e7e844c9b13fd739",
+  "signing": "one-release-private-key-not-retained",
+  "legacy_package_id": "org.blender.androidport",
+  "tag": "v5.3.0-android.17"
+}

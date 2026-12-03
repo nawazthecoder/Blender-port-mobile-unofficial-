@@ -1,0 +1,100 @@
+diff --git a/build_files/android/apk/app/build.gradle b/build_files/android/apk/app/build.gradle
+index 597839e..a6ebca5 100644
+--- a/build_files/android/apk/app/build.gradle
++++ b/build_files/android/apk/app/build.gradle
+@@ -21,7 +21,7 @@ android {
+   ndkVersion '28.2.13676358'
+ 
+   defaultConfig {
+-    applicationId 'org.blender.androidport'
++    applicationId 'org.blender.androidport.preview17'
+     minSdk 31
+     targetSdk 34
+     versionCode 5030017
+diff --git a/build_files/android/apk/app/src/main/AndroidManifest.xml b/build_files/android/apk/app/src/main/AndroidManifest.xml
+index c3f1212..519c584 100644
+--- a/build_files/android/apk/app/src/main/AndroidManifest.xml
++++ b/build_files/android/apk/app/src/main/AndroidManifest.xml
+@@ -2,7 +2,7 @@
+ <!-- SPDX-FileCopyrightText: 2026 Blender Authors
+      SPDX-License-Identifier: GPL-2.0-or-later -->
+ <manifest xmlns:android="http://schemas.android.com/apk/res/android"
+-    package="org.blender.androidport">
++    package="org.blender.androidport.preview17">
+ 
+     <!-- Vulkan is used at runtime; not required so it installs on emulators too. -->
+     <uses-feature android:name="android.hardware.vulkan.version"
+@@ -17,7 +17,7 @@
+     <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" />
+ 
+     <application
+-        android:label="Blender Android"
++        android:label="Blender Preview 17"
+         android:icon="@mipmap/ic_launcher"
+         android:roundIcon="@mipmap/ic_launcher_round"
+         android:hasCode="true"
+@@ -34,7 +34,7 @@
+              With it, a .blend tapped while Blender runs arrives at onNewIntent. -->
+         <activity
+             android:name="org.blender.blender.BlenderActivity"
+-            android:label="Blender Android"
++            android:label="Blender Preview 17"
+             android:launchMode="singleTask"
+             android:screenOrientation="sensorLandscape"
+             android:configChanges="orientation|keyboardHidden|keyboard|screenSize|screenLayout|density|navigation|uiMode"
+@@ -51,7 +51,7 @@
+                  dotted paths. host="*" is required, or the path is never checked and
+                  every content:// URI matches. No file:// filter: file managers send
+                  content:// since API 24, and file:// has no host to match. -->
+-            <intent-filter android:label="Blender Android">
++            <intent-filter android:label="Blender Preview 17">
+                 <action android:name="android.intent.action.VIEW" />
+                 <action android:name="android.intent.action.EDIT" />
+                 <category android:name="android.intent.category.DEFAULT" />
+@@ -61,7 +61,7 @@
+ 
+             <!-- Same, for intents with no type at all. A typed filter never matches an
+                  untyped intent, and file managers usually send no type for .blend. -->
+-            <intent-filter android:label="Blender Android">
++            <intent-filter android:label="Blender Preview 17">
+                 <action android:name="android.intent.action.VIEW" />
+                 <action android:name="android.intent.action.EDIT" />
+                 <category android:name="android.intent.category.DEFAULT" />
+@@ -73,7 +73,7 @@
+                  extension to match. pathPrefix keeps this to the non-media tables so
+                  images, video and music never offer Blender; other non-media files will,
+                  which is the price of being reachable from those file managers. -->
+-            <intent-filter android:label="Blender Android">
++            <intent-filter android:label="Blender Preview 17">
+                 <action android:name="android.intent.action.VIEW" />
+                 <action android:name="android.intent.action.EDIT" />
+                 <category android:name="android.intent.category.DEFAULT" />
+diff --git a/build_files/android/apk/app/src/main/java/org/blender/blender/BlenderActivity.java b/build_files/android/apk/app/src/main/java/org/blender/blender/BlenderActivity.java
+index 2fdcd60..8e43572 100644
+--- a/build_files/android/apk/app/src/main/java/org/blender/blender/BlenderActivity.java
++++ b/build_files/android/apk/app/src/main/java/org/blender/blender/BlenderActivity.java
+@@ -527,8 +527,9 @@ public class BlenderActivity extends NativeActivity {
+    * the user can be told where to find it. */
+   private void chooseLogPath() {
+     File[] candidates = {
+-        Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
+-        Environment.getExternalStorageDirectory(),
++        new File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
++                 "BlenderPreview17"),
++        new File(Environment.getExternalStorageDirectory(), "BlenderPreview17"),
+         getExternalFilesDir(null),
+     };
+     for (File dir : candidates) {
+diff --git a/build_files/android/build.py b/build_files/android/build.py
+index e30cbcb..8597195 100644
+--- a/build_files/android/build.py
++++ b/build_files/android/build.py
+@@ -30,7 +30,7 @@ SCRIPT_DIR = Path(__file__).resolve().parent
+ REPO_ROOT = SCRIPT_DIR.parent.parent
+ BUILD_BASE = REPO_ROOT.parent / "blender_build_android"
+ 
+-PACKAGE = "org.blender.androidport"
++PACKAGE = "org.blender.androidport.preview17"
+ ACTIVITY = f"{PACKAGE}/org.blender.blender.BlenderActivity"
+ 
+ # Pinned so a validation run is reproducible; bump deliberately.
