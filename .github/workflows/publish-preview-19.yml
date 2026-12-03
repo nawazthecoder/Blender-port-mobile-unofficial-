@@ -1,0 +1,117 @@
+name: Publish Blender Android Preview 19
+
+on:
+  push:
+    branches: [publish-preview-19]
+    paths: ['.github/workflows/publish-preview-19.yml']
+
+concurrency:
+  group: publish-blender-android-preview-19
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.repository == 'nawazthecoder/Blender-port-mobile-unofficial-'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    permissions:
+      actions: read
+      contents: write
+    env:
+      GH_REPO: ${{ github.repository }}
+      GH_TOKEN: ${{ github.token }}
+      BUILD_RUN: '47085210901'
+      BUILD_COMMIT: 04200bf00f069d1b254e10be1f6a2bf1a3b71a61
+      BUILD_ARTIFACT: '15711993590'
+      BUILD_ARTIFACT_SHA: 7fde97efa24b6eafde8b8db3ed2a64dbb8086533ade2ec245351a34fd70243fe
+      APK_SHA: a1e3086cb37a6b02653007ab6ffbfddc8722854111ff4ad80b47c1ebeda07f0a
+      CERT_SHA: f4578f5d1b0a25404d75337f751ce8ecc066de618fa0f7b986a16f9047ee1add
+      APK: blender-5.3.0-android.19-preview-arm64.apk
+      RELEASE_TAG: v5.3.0-android.19
+    steps:
+      - name: Retrieve the exact successful main build
+        run: |
+          set -euo pipefail
+          gh api "repos/$GH_REPO/actions/runs/$BUILD_RUN" > build-run.json
+          jq -e --arg commit "$BUILD_COMMIT" '
+            .head_sha == $commit and .head_branch == "main" and
+            .path == ".github/workflows/real-blender-native.yml" and
+            .status == "completed" and .conclusion == "success"
+          ' build-run.json >/dev/null
+          gh api "repos/$GH_REPO/actions/artifacts/$BUILD_ARTIFACT/zip" > verified-build.zip
+          printf '%s  %s\n' "$BUILD_ARTIFACT_SHA" verified-build.zip | sha256sum --check --strict
+          unzip -q verified-build.zip -d verified
+      - name: Verify the APK and assemble its corresponding source
+        run: |
+          set -euo pipefail
+          cd verified
+          test "$(cat port-repository-commit.txt)" = "$BUILD_COMMIT"
+          test "$(cat preview-signing-certificate.sha256)" = "$CERT_SHA"
+          printf '%s  %s\n' "$APK_SHA" "$APK" | cmp - SHA256SUMS
+          sha256sum --check --strict SHA256SUMS
+          jq -e --arg sha "$APK_SHA" '.sha256 == $sha' package-audit.json >/dev/null
+          jq -e '.port_revision == 19 and .package_id == "org.blender.androidport.preview19"' preview-variant.json >/dev/null
+          grep -Fq "package: name='org.blender.androidport.preview19'" apk-identity.txt
+          grep -Fq "native-code: 'arm64-v8a'" apk-identity.txt
+          grep -Fq "Signer #1 certificate SHA-256 digest: $CERT_SHA" signing-certificate.txt
+          test -s corresponding-source.patch
+          test -d licenses
+          zip -q -r preview19-source-and-verification.zip \
+            corresponding-source.patch source-lock.json preview-variant.json \
+            port-repository-commit.txt package-audit.json apk-identity.txt \
+            signing-certificate.txt preview-signing-certificate.sha256 SHA256SUMS \
+            ANDROID_PERFORMANCE.md GRAPHICS_STABILITY.md VIRTUAL_MOUSE.md \
+            SOURCE-AND-STATUS.md blender_runtime_smoke.py licenses
+      - name: Upload as a draft, verify its assets, and make it public
+        run: |
+          set -euo pipefail
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            echo "Release $RELEASE_TAG already exists." >&2
+            exit 1
+          fi
+          if gh api "repos/$GH_REPO/git/ref/tags/$RELEASE_TAG" >/dev/null 2>&1; then
+            echo "Tag $RELEASE_TAG already exists." >&2
+            exit 1
+          fi
+          cat > release-notes.md <<'NOTES'
+          ## Blender Android Preview 19
+
+          Standalone ARM64 build of the unofficial Blender 5.3.0 Android port. It installs alongside Preview 18 and has separate preferences.
+
+          - First launch prepares Blender's files on an Android worker thread. Later launches reuse the installed runtime.
+          - The native event loop processes input and redraws before waiting for new work.
+          - Under **Edit → Preferences → Viewport → Quality**, choose Automatic, Full, Half, or Quarter for rendered previews. Automatic uses half width and half height below 6 GiB of RAM. The interface renders at native resolution. Scene pixel-size overrides and final renders retain their own settings.
+          - Includes Preview 18's compact UI presets and Preview 17's Shading compatibility changes.
+
+          The APK is the same signed binary from the successful [ARM64 build](https://github.com/nawazthecoder/Blender-port-mobile-unofficial-/actions/runs/47085210901). Startup recovery, the viewport policy, Shading compatibility, and virtual mouse controls passed automated regression checks. Startup time, playback FPS, and thermal behavior still need physical-device measurements.
+
+          Download the ARM64 APK below. `SHA256SUMS` contains its checksum. The source and verification archive includes the complete port patch, the upstream source lock, licenses, and signing and package reports.
+          NOTES
+          gh release create "$RELEASE_TAG" \
+            "verified/$APK" verified/SHA256SUMS verified/preview19-source-and-verification.zip \
+            --target "$BUILD_COMMIT" --draft --prerelease --latest=false \
+            --title 'Blender 5.3.0 Android — Preview 19 (standalone)' \
+            --notes-file release-notes.md
+          gh api --paginate "repos/$GH_REPO/releases?per_page=100" \
+            --jq ".[] | select(.tag_name == \"$RELEASE_TAG\")" > draft.json
+          python3 - <<'PY'
+          import hashlib
+          import json
+          import os
+          from pathlib import Path
+
+          draft = json.loads(Path("draft.json").read_text())
+          assert draft["draft"] and draft["prerelease"]
+          assert draft["target_commitish"] == os.environ["BUILD_COMMIT"]
+          expected = {}
+          for name in (os.environ["APK"], "SHA256SUMS", "preview19-source-and-verification.zip"):
+              path = Path("verified") / name
+              with path.open("rb") as asset:
+                  digest = hashlib.file_digest(asset, "sha256").hexdigest()
+              expected[name] = ("uploaded", path.stat().st_size, f"sha256:{digest}")
+          actual = {asset["name"]: (asset["state"], asset["size"], asset["digest"])
+                    for asset in draft["assets"]}
+          assert actual == expected, (actual, expected)
+          PY
+          gh release edit "$RELEASE_TAG" --draft=false --prerelease --latest=false
+          gh release view "$RELEASE_TAG" --json url,isDraft,isPrerelease,targetCommitish
