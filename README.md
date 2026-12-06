@@ -81,3 +81,5 @@ rendering, Shading, input and preferences is tracked separately. See the
 
 Blender and these Android modifications are GPL-2.0-or-later. CI includes the
 corresponding source patch, source lock and license files with validated APKs.
+
+The Preview 19 diagnostic patch checksum is pinned in `config/blender-android.json`; CI verifies it before preparing the Android build.
