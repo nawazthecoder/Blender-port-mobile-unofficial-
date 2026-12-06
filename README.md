@@ -8,7 +8,10 @@ Not affiliated with the Blender Foundation.
 
 Revision 19 moves runtime preparation off the Android UI thread and removes
 idle waits before active redraws. It also adds an Android-only rendered
-viewport resolution setting. See [performance preview](docs/ANDROID_PERFORMANCE.md).
+viewport resolution setting. The diagnostic Preview 19 build enables all
+Blender log categories by default and writes detailed render/GPU/Vulkan
+messages to `blender-startup.log`. See [performance preview](docs/ANDROID_PERFORMANCE.md)
+and [Android troubleshooting](docs/ANDROID_TROUBLESHOOTING.md).
 
 Revision 18 makes the native Blender interface compact by default. In
 **Edit > Preferences > Interface > Display**, choose **Desktop**, **Balanced**
