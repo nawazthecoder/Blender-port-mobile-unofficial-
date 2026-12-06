@@ -621,20 +621,23 @@ index bcfd14b7..ceea2921 100644
  
  namespace blender {
  /* Called by the creator once init finished, to hand the context to the loop. */
-@@ -190,71 +214,52 @@ static std::vector<std::string> ghost_android_read_launch_args(android_app *app)
+@@ -190,71 +214,55 @@ static std::vector<std::string> ghost_android_read_launch_args(android_app *app)
    return args;
  }
  
 +static void ghost_android_start_editor(android_app *app, const std::string &open_file)
 +{
-+  /* Detailed Blender logging is opt-in via --log in blender_args.txt. Native window,
-+   * launch, and failure diagnostics still go to the startup log and logcat. */
++  /* Keep detailed Blender categories enabled in this diagnostic Preview 19 build.
++   * This sends render, GPU, Vulkan and other Blender diagnostics to the existing
++   * blender-startup.log destination, so users can report failures without adb. */
 +  const std::vector<std::string> file_args = ghost_android_read_launch_args(app);
 +  std::vector<const char *> argv = {"blender"};
 +  for (const std::string &arg : file_args) {
 +    argv.push_back(arg.c_str());
 +  }
 +  argv.push_back("--disable-crash-handler");
++  argv.push_back("--log");
++  argv.push_back("*");
 +  /* Give the initial file to Blender as an argument, in place of the startup scene. */
 +  if (!open_file.empty()) {
 +    argv.push_back(open_file.c_str());

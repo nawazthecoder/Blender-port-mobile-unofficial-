@@ -1,5 +1,15 @@
 # Android graphics stability
 
+## Preview 19 — detailed render diagnostics
+
+The diagnostic Preview 19 build passes Blender's --log * option on every
+launch, rather than requiring users to add it to blender_args.txt. This enables
+all Blender logging categories, including render/GPU/Vulkan messages, through
+the existing blender-startup.log path. The change is diagnostic only: it does
+not claim to recover the Vulkan device or fix the final-render failure.
+Phone verification must confirm that a fresh Preview 19 startup log contains
+the EEVEE Render Image attempt and the final Vulkan/device-loss messages.
+
 ## Revision 17 — lightweight Shading entry and device loss
 
 A revision 16 ANR trace records an input-dispatch timeout (10 seconds) and a

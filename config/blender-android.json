@@ -48,7 +48,7 @@
     },
     {
       "path": "patches/0021-android-startup-and-viewport-performance.patch",
-      "sha256": "83cb5ee3ae4b3e5a481dfcaeb7f19a231860ab6e4e3ef3b36033af9f8e80908f"
+      "sha256": "94a28e6199cf462298dba266e619efc7a36f9e007ab1427a72484c1b88824512"
     }
   ],
   "host_libraries_commit": "e92f1a54a92c774fbeb0cf51c4652bc510d9a50a",
