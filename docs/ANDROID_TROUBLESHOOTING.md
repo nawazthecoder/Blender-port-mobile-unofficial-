@@ -1,5 +1,26 @@
 # Android graphics and texture painting
 
+## Preview 19 render crash — collect detailed logs
+
+The diagnostic Preview 19 build enables Blender's full logging categories at
+launch (--log *). This includes Blender render, GPU and Vulkan log categories
+and sends them through the existing startup-log destination. It does not itself
+repair a device-loss error; it makes the failing stage easier to identify.
+
+1. Open Blender and note the startup toast's log path.
+2. Reproduce the problem once: open the default cube scene and choose
+   **Render Image**. Avoid repeated retries after the Vulkan warning.
+3. After restarting Blender, collect the fresh blender-startup.log from the
+   path shown by the toast. If available, also include
+   blender-previous.log, blender-last-exit.txt and
+   blender-last-exit.trace.
+4. If the log is in Downloads, grant the app the file access requested by its
+   startup instructions and restart it before reproducing.
+
+Check that the log identifies Preview 19 / package
+org.blender.androidport.preview19; do not send a log from an older preview.
+
+
 ## Shading becomes unresponsive instead of exiting
 
 Revision 16's latest ANR trace identifies input dispatch timing out; the exit
