@@ -621,7 +621,7 @@ index bcfd14b7..ceea2921 100644
  
  namespace blender {
  /* Called by the creator once init finished, to hand the context to the loop. */
-@@ -190,71 +214,54 @@ static std::vector<std::string> ghost_android_read_launch_args(android_app *app)
+@@ -190,71 +214,55 @@ static std::vector<std::string> ghost_android_read_launch_args(android_app *app)
    return args;
  }
  
