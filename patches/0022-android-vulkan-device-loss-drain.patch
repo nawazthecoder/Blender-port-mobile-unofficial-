@@ -1,0 +1,92 @@
+diff --git a/source/blender/gpu/vulkan/vk_device.hh b/source/blender/gpu/vulkan/vk_device.hh
+index 00000000..00000000 100644
+--- a/source/blender/gpu/vulkan/vk_device.hh
++++ b/source/blender/gpu/vulkan/vk_device.hh
+@@ -498,7 +498,8 @@ class VKDevice : public NonCopyable {
+-  std::atomic<bool> device_lost_ = false;
++  mutable std::atomic<bool> device_lost_ = false;
++  mutable std::atomic<TimelineValue> last_completed_timeline_ = 0;
+   bool is_device_lost() const
+   {
+     return device_lost_.load(std::memory_order_relaxed);
+@@ -511,17 +512,28 @@ class VKDevice : public NonCopyable {
+   TimelineValue submission_finished_timeline_get() const
+   {
++    /* A lost device cannot be queried reliably. Some drivers return UINT64_MAX after reset,
++     * which trips the assertion below instead of allowing Blender to unwind safely. */
++    if (is_device_lost()) {
++      return last_completed_timeline_.load(std::memory_order_relaxed);
++    }
+     BLI_assert(vk_timeline_semaphore_ != VK_NULL_HANDLE);
+-    TimelineValue current_timeline;
++    TimelineValue current_timeline = 0;
+     VkResult result = functions.vkGetSemaphoreCounterValueKHR(
+         vk_device_, vk_timeline_semaphore_, &current_timeline);
+-    UNUSED_VARS(result);
+-    BLI_assert_msg(
+-        result == VK_SUCCESS && current_timeline != UINT64_MAX,
+-        "Potential driver crash has happened. Several drivers will report UINT64_MAX when "
+-        "requesting a counter value of an timeline semaphore right after/during a driver reset. "
+-        "If this happen we should investigate what makes the driver crash. In the past this has "
+-        "been detected on QUALCOMM and NVIDIA drivers. The result code of the call is "
+-        "VK_SUCCESS.");
++    if (result != VK_SUCCESS || current_timeline == UINT64_MAX) {
++      /* Do not issue another query after a driver reset. Preserve the last value known to have
++       * completed; resource retirement must never advance beyond that value. */
++      device_lost_.store(true, std::memory_order_relaxed);
++      return last_completed_timeline_.load(std::memory_order_relaxed);
++    }
++    TimelineValue previous = last_completed_timeline_.load(std::memory_order_relaxed);
++    while (previous < current_timeline &&
++           !last_completed_timeline_.compare_exchange_weak(
++               previous, current_timeline, std::memory_order_relaxed))
++    {
++    }
+     return current_timeline;
+   }
+diff --git a/source/blender/gpu/vulkan/vk_device_submission.cc b/source/blender/gpu/vulkan/vk_device_submission.cc
+index 00000000..00000000 100644
+--- a/source/blender/gpu/vulkan/vk_device_submission.cc
++++ b/source/blender/gpu/vulkan/vk_device_submission.cc
+@@ -225,6 +225,24 @@ void VKDevice::submission_runner(VKDevice *device)
+     if (submit_task == nullptr) {
+       continue;
+     }
+     uint64_t current_timeline = device->submission_finished_timeline_get();
++    if (device->is_device_lost()) {
++      /* A lost device cannot record or submit more GPU work. Reset only the CPU-side graph so
++       * its resource references are released; leave newly discardable GPU resources queued for
++       * VKDevice::deinit(), where the device-owned pools are torn down. */
++      submit_task->render_graph->reset();
++      if (submit_task->wait_for_submission != nullptr) {
++        std::unique_lock<Mutex> lock(submit_task->wait_for_submission->is_submitted_mutex);
++        submit_task->wait_for_submission->is_submitted = true;
++        submit_task->wait_for_submission->is_submitted_condition.notify_one();
++      }
++      BLI_thread_queue_push(device->unused_render_graphs_,
++                            std::move(submit_task->render_graph),
++                            BLI_THREAD_QUEUE_WORK_PRIORITY_NORMAL);
++      MEM_delete<VKRenderGraphSubmitTask>(submit_task);
++      continue;
++    }
+     if (assign_if_different(previous_gc_timeline, current_timeline)) {
+       device->orphaned_data.destroy_discarded_resources(*device, current_timeline);
+@@ -329,15 +347,14 @@ void VKDevice::submission_runner(VKDevice *device)
+         VKSUBLOG("submit timeline=%llu SKIPPED (device lost)",
+                  (unsigned long long)submit_task->timeline);
+       }
+       else {
+         std::scoped_lock lock_queue(*device->queue_mutex_);
+         VkResult submit_result = device->functions.vkQueueSubmit(
+             device->vk_queue_, 1, &vk_submit_info, submit_task->signal_fence);
+         VKSUBLOG(
+-            "submit timeline=%llu nodes=%u waits_for=%llu signalled=%llu wait_sem=%p "
+-            "signal_sem=%p res=%d",
++            "submit timeline=%llu nodes=%u waits_for=%llu wait_sem=%p signal_sem=%p res=%d",
+             (unsigned long long)submit_task->timeline,
+             uint32_t(submitted_nodes),
+             (unsigned long long)(submit_task->timeline - 1),
+-            (unsigned long long)device->submission_finished_timeline_get(),
+             (void *)submit_task->wait_semaphore,
+             (void *)submit_task->signal_semaphore,
+             int(submit_result));
