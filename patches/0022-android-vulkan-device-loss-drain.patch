@@ -44,9 +44,32 @@ diff --git a/source/blender/gpu/vulkan/vk_device.hh b/source/blender/gpu/vulkan/
 +    }
 +    return previous > current_timeline ? previous : current_timeline;
    }
+diff --git a/source/blender/gpu/vulkan/vk_device.cc b/source/blender/gpu/vulkan/vk_device.cc
+--- a/source/blender/gpu/vulkan/vk_device.cc
++++ b/source/blender/gpu/vulkan/vk_device.cc
+@@ -180,4 +180,6 @@
+ void VKDevice::init(GHOST_IContext *ghost_context)
+ {
+   BLI_assert(!is_initialized());
++  device_lost_.store(false, std::memory_order_relaxed);
++  last_completed_timeline_.store(0, std::memory_order_relaxed);
+   GHOST_VulkanHandles handles = {};
 diff --git a/source/blender/gpu/vulkan/vk_device_submission.cc b/source/blender/gpu/vulkan/vk_device_submission.cc
 --- a/source/blender/gpu/vulkan/vk_device_submission.cc
 +++ b/source/blender/gpu/vulkan/vk_device_submission.cc
+@@ -150,5 +150,11 @@
+ void VKDevice::wait_queue_idle()
+ {
++  if (is_device_lost()) {
++    return;
++  }
+   std::scoped_lock lock(*queue_mutex_);
+-  functions.vkQueueWaitIdle(vk_queue_);
++  VkResult result = functions.vkQueueWaitIdle(vk_queue_);
++  if (result == VK_ERROR_DEVICE_LOST) {
++    device_lost_.store(true, std::memory_order_relaxed);
++  }
+ }
 @@ -225,6 +225,22 @@
        continue;
      }
