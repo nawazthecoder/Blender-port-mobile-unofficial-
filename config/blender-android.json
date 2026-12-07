@@ -49,6 +49,10 @@
     {
       "path": "patches/0021-android-startup-and-viewport-performance.patch",
       "sha256": "83cb5ee3ae4b3e5a481dfcaeb7f19a231860ab6e4e3ef3b36033af9f8e80908f"
+    },
+    {
+      "path": "patches/0022-android-vulkan-device-loss-drain.patch",
+      "sha256": "39c3d3f84a383559c486d06d753a9960be7558caf76f3638d809396c2210f65c"
     }
   ],
   "host_libraries_commit": "e92f1a54a92c774fbeb0cf51c4652bc510d9a50a",
