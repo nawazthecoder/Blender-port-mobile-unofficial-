@@ -52,7 +52,7 @@
     },
     {
       "path": "patches/0022-android-vulkan-device-loss-drain.patch",
-      "sha256": "1f0657b4e3cc2c38ec350f8d1a9042cf1924d71bd842439b340e19a2d0d7309d"
+      "sha256": "4adb6bf4004a5a17a9463bfb429accc6130ffa35baad951879dc1bf3062b4161"
     }
   ],
   "host_libraries_commit": "e92f1a54a92c774fbeb0cf51c4652bc510d9a50a",
