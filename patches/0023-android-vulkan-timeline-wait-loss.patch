@@ -1,0 +1,21 @@
+diff --git a/source/blender/gpu/vulkan/vk_device_submission.cc b/source/blender/gpu/vulkan/vk_device_submission.cc
+--- a/source/blender/gpu/vulkan/vk_device_submission.cc
++++ b/source/blender/gpu/vulkan/vk_device_submission.cc
+@@ -106,8 +106,17 @@
+   VkResult wait_result = functions.vkWaitSemaphoresKHR(
+       vk_device_, &vk_semaphore_wait_info, UINT64_MAX);
+   if (wait_result != VK_SUCCESS) {
+-    CLOG_ERROR(
+-        &LOG, "Vulkan: failed to wait for synchronization timeline [%s]", to_string(wait_result));
++    CLOG_ERROR(&LOG,
++               "Vulkan: failed to wait for synchronization timeline value=%llu result=[%s]",
++               (unsigned long long)timeline,
++               to_string(wait_result));
++    /* The submission worker must stop recording/submitting GPU work as soon as a timeline wait
++     * reports device loss. Otherwise later tasks can query the lost device and obscure the
++     * original failure with secondary driver errors. */
++    if (wait_result == VK_ERROR_DEVICE_LOST) {
++      device_lost_.store(true, std::memory_order_relaxed);
++    }
+   }
+ }
