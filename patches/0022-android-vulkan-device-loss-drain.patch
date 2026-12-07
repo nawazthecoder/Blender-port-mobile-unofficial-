@@ -2,14 +2,14 @@ diff --git a/source/blender/gpu/vulkan/vk_device.hh b/source/blender/gpu/vulkan/
 index 00000000..00000000 100644
 --- a/source/blender/gpu/vulkan/vk_device.hh
 +++ b/source/blender/gpu/vulkan/vk_device.hh
-@@ -498,7 +498,8 @@ class VKDevice : public NonCopyable {
+@@ -498,4 +498,5 @@ class VKDevice : public NonCopyable {
 -  std::atomic<bool> device_lost_ = false;
 +  mutable std::atomic<bool> device_lost_ = false;
 +  mutable std::atomic<TimelineValue> last_completed_timeline_ = 0;
    bool is_device_lost() const
    {
      return device_lost_.load(std::memory_order_relaxed);
-@@ -511,17 +512,28 @@ class VKDevice : public NonCopyable {
+@@ -511,16 +512,25 @@ class VKDevice : public NonCopyable {
    TimelineValue submission_finished_timeline_get() const
    {
 +    /* A lost device cannot be queried reliably. Some drivers return UINT64_MAX after reset,
@@ -42,13 +42,13 @@ index 00000000..00000000 100644
 +               previous, current_timeline, std::memory_order_relaxed))
 +    {
 +    }
-     return current_timeline;
++    return previous > current_timeline ? previous : current_timeline;
    }
 diff --git a/source/blender/gpu/vulkan/vk_device_submission.cc b/source/blender/gpu/vulkan/vk_device_submission.cc
 index 00000000..00000000 100644
 --- a/source/blender/gpu/vulkan/vk_device_submission.cc
 +++ b/source/blender/gpu/vulkan/vk_device_submission.cc
-@@ -225,6 +225,24 @@ void VKDevice::submission_runner(VKDevice *device)
+@@ -225,6 +225,22 @@ void VKDevice::submission_runner(VKDevice *device)
      if (submit_task == nullptr) {
        continue;
      }
@@ -71,7 +71,7 @@ index 00000000..00000000 100644
 +    }
      if (assign_if_different(previous_gc_timeline, current_timeline)) {
        device->orphaned_data.destroy_discarded_resources(*device, current_timeline);
-@@ -329,15 +347,14 @@ void VKDevice::submission_runner(VKDevice *device)
+@@ -329,17 +345,15 @@ void VKDevice::submission_runner(VKDevice *device)
          VKSUBLOG("submit timeline=%llu SKIPPED (device lost)",
                   (unsigned long long)submit_task->timeline);
        }
@@ -90,3 +90,33 @@ index 00000000..00000000 100644
              (void *)submit_task->wait_semaphore,
              (void *)submit_task->signal_semaphore,
              int(submit_result));
+@@ -400,15 +414,20 @@ void VKDevice::submission_runner(VKDevice *device)
+   /* Clear command buffers and pool */
+-  {
++  if (!device->is_device_lost()) {
+     std::scoped_lock lock(*device->queue_mutex_);
+-    device->functions.vkDeviceWaitIdle(device->vk_device_);
++    VkResult wait_result = device->functions.vkDeviceWaitIdle(device->vk_device_);
++    if (wait_result == VK_ERROR_DEVICE_LOST) {
++      device->device_lost_.store(true, std::memory_order_relaxed);
++    }
++  }
++  if (!device->is_device_lost()) {
++    command_buffers_in_use.remove_old(UINT64_MAX, [&](VkCommandBuffer vk_command_buffer) {
++      command_buffers_unused.append(vk_command_buffer);
++    });
++    device->functions.vkFreeCommandBuffers(device->vk_device_,
++                                           vk_command_pool,
++                                           command_buffers_unused.size(),
++                                           command_buffers_unused.data());
+   }
+-  command_buffers_in_use.remove_old(UINT64_MAX, [&](VkCommandBuffer vk_command_buffer) {
+-    command_buffers_unused.append(vk_command_buffer);
+-  });
+-  device->functions.vkFreeCommandBuffers(device->vk_device_,
+-                                         vk_command_pool,
+-                                         command_buffers_unused.size(),
+-                                         command_buffers_unused.data());
+   device->functions.vkDestroyCommandPool(device->vk_device_, vk_command_pool, nullptr);
+   CLOG_TRACE(&LOG, "Submission runner finished");
+}
