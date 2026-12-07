@@ -18,42 +18,16 @@
   "port_revision": 19,
   "status": "revision19-startup-event-loop-and-preview-performance",
   "additional_patches": [
-    {
-      "path": "patches/0014-blender-5.3-build-fixes.patch",
-      "sha256": "fb1a3402867faf07e26a21805c326aaca8a940c8cd4311f6ebee0c63818cddf8"
-    },
-    {
-      "path": "patches/0015-blender-5.3-ui-and-loader-fixes.patch",
-      "sha256": "faeae479cb405375c7baf7205eb46eeee549ebef0a55107d049b16e768153fac"
-    },
-    {
-      "path": "patches/0016-android-framebuffer-retirement.patch",
-      "sha256": "8e74055a3320fb4cda79b8c50e4ad404907821967c36791554d2df45d3c90ae8"
-    },
-    {
-      "path": "patches/0017-android-submission-waiter-lifetime.patch",
-      "sha256": "70c2170a22e62f804f59cd0a439e17ea92007fc8ed914723aa671a77490163e3"
-    },
-    {
-      "path": "patches/0018-android-shading-memory.patch",
-      "sha256": "38cb49607a6f1a08be40c1e32b6bc74f853b0f51fe443750b0f36e5c54d9e810"
-    },
-    {
-      "path": "patches/0019-android-shading-compatibility.patch",
-      "sha256": "5441973f20e3f155ec367e413f34188fd2b9fef85446a6a7f7208b000c1a04be"
-    },
-    {
-      "path": "patches/0020-android-desktop-ui-scale.patch",
-      "sha256": "9a6826ece9f71c9e4322be523a73dddb977f402b026d27f3157a0b900c441826"
-    },
-    {
-      "path": "patches/0021-android-startup-and-viewport-performance.patch",
-      "sha256": "83cb5ee3ae4b3e5a481dfcaeb7f19a231860ab6e4e3ef3b36033af9f8e80908f"
-    },
-    {
-      "path": "patches/0022-android-vulkan-device-loss-drain.patch",
-      "sha256": "7935f0953f56d7631f48098f6276c85724ceb64a50369216d3b40f4214133723"
-    }
+    {"path": "patches/0014-blender-5.3-build-fixes.patch", "sha256": "fb1a3402867faf07e26a21805c326aaca8a940c8cd4311f6ebee0c63818cddf8"},
+    {"path": "patches/0015-blender-5.3-ui-and-loader-fixes.patch", "sha256": "faeae479cb405375c7baf7205eb46eeee549ebef0a55107d049b16e768153fac"},
+    {"path": "patches/0016-android-framebuffer-retirement.patch", "sha256": "8e74055a3320fb4cda79b8c50e4ad404907821967c36791554d2df45d3c90ae8"},
+    {"path": "patches/0017-android-submission-waiter-lifetime.patch", "sha256": "70c2170a22e62f804f59cd0a439e17ea92007fc8ed914723aa671a77490163e3"},
+    {"path": "patches/0018-android-shading-memory.patch", "sha256": "38cb49607a6f1a08be40c1e32b6bc74f853b0f51fe443750b0f36e5c54d9e810"},
+    {"path": "patches/0019-android-shading-compatibility.patch", "sha256": "5441973f20e3f155ec367e413f34188fd2b9fef85446a6a7f7208b000c1a04be"},
+    {"path": "patches/0020-android-desktop-ui-scale.patch", "sha256": "9a6826ece9f71c9e4322be523a73dddb977f402b026d27f3157a0b900c441826"},
+    {"path": "patches/0021-android-startup-and-viewport-performance.patch", "sha256": "83cb5ee3ae4b3e5a481dfcaeb7f19a231860ab6e4e3ef3b36033af9f8e80908f"},
+    {"path": "patches/0022-android-vulkan-device-loss-drain.patch", "sha256": "7935f0953f56d7631f48098f6276c85724ceb64a50369216d3b40f4214133723"},
+    {"path": "patches/0023-android-vulkan-timeline-wait-loss.patch", "sha256": "d6a37c98d7102111094ff930c80828b179e8c1661a11304192fb79984cf56591"}
   ],
   "host_libraries_commit": "e92f1a54a92c774fbeb0cf51c4652bc510d9a50a",
   "supplemental_android_dependencies": [
@@ -65,5 +39,5 @@
     "pybind11 3.0.1",
     "Zstandard 1.5.7"
   ],
-  "previous_validated_source_commit": "9c93feb403b4ca0f96ab5dc63e391c4b3978c57c"
+  "previous_validated_source_commit": "9c93feb403b4ca0f96ab5dc63e391c4b3978c57"
 }
