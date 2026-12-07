@@ -21,6 +21,8 @@ The hotfix:
 - After loss is observed, resets queued render graphs on the CPU side, releases
   submission waiters, and skips further command recording/submission. Resources
   newly made discardable remain owned by the device until teardown.
+- Avoids calling `vkDeviceWaitIdle` after a known device loss; the command pool is
+  destroyed directly during submission-thread teardown.
 
 This is **crash containment**, not Vulkan device recovery and not a fix for the
 initial EEVEE/Mali device loss. It does not establish that EEVEE final rendering
