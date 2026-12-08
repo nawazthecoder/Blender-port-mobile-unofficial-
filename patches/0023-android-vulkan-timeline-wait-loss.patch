@@ -1,7 +1,7 @@
 diff --git a/source/blender/gpu/vulkan/vk_device_submission.cc b/source/blender/gpu/vulkan/vk_device_submission.cc
 --- a/source/blender/gpu/vulkan/vk_device_submission.cc
 +++ b/source/blender/gpu/vulkan/vk_device_submission.cc
-@@ -106,8 +106,17 @@
+@@ -106,7 +106,15 @@
    VkResult wait_result = functions.vkWaitSemaphoresKHR(
        vk_device_, &vk_semaphore_wait_info, UINT64_MAX);
    if (wait_result != VK_SUCCESS) {
