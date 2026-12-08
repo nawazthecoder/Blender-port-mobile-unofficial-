@@ -10,6 +10,8 @@ Revision 19 moves runtime preparation off the Android UI thread and removes
 idle waits before active redraws. It also adds an Android-only rendered
 viewport resolution setting. See [performance preview](docs/ANDROID_PERFORMANCE.md).
 
+A revision 19 Vulkan hotfix also preserves the last confirmed submission timeline after device loss and drains queued render graphs without issuing more GPU work. This prevents unsafe follow-up queries and command recording; it does not claim to fix the original Mali driver/device-loss trigger. See [graphics stability](docs/GRAPHICS_STABILITY.md).
+
 Revision 18 makes the native Blender interface compact by default. In
 **Edit > Preferences > Interface > Display**, choose **Desktop**, **Balanced**
 or **Touch**, or set a custom scale from **50% to 150%**. The setting saves with

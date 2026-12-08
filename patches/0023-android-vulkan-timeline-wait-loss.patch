@@ -1,0 +1,15 @@
+diff --git a/source/blender/gpu/vulkan/vk_device_submission.cc b/source/blender/gpu/vulkan/vk_device_submission.cc
+--- a/source/blender/gpu/vulkan/vk_device_submission.cc
++++ b/source/blender/gpu/vulkan/vk_device_submission.cc
+@@ -169,4 +169,9 @@
+   if (wait_result != VK_SUCCESS) {
+-    CLOG_ERROR(
+-        &LOG, "Vulkan: failed to wait for synchronization timeline [%s]", to_string(wait_result));
++    CLOG_ERROR(&LOG,
++               "Vulkan: failed to wait for synchronization timeline value=%llu result=[%s]",
++               (unsigned long long)timeline,
++               to_string(wait_result));
++    if (wait_result == VK_ERROR_DEVICE_LOST) {
++      device_lost_.store(true, std::memory_order_relaxed);
++    }
+   }

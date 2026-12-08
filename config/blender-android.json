@@ -49,6 +49,14 @@
     {
       "path": "patches/0021-android-startup-and-viewport-performance.patch",
       "sha256": "83cb5ee3ae4b3e5a481dfcaeb7f19a231860ab6e4e3ef3b36033af9f8e80908f"
+    },
+    {
+      "path": "patches/0022-android-vulkan-device-loss-drain.patch",
+      "sha256": "7935f0953f56d7631f48098f6276c85724ceb64a50369216d3b40f4214133723"
+    },
+    {
+      "path": "patches/0023-android-vulkan-timeline-wait-loss.patch",
+      "sha256": "a924e62c23ee0276e2571108279555f30da3a471e38ec20f66ed30d6be0b09c6"
     }
   ],
   "host_libraries_commit": "e92f1a54a92c774fbeb0cf51c4652bc510d9a50a",
@@ -61,5 +69,5 @@
     "pybind11 3.0.1",
     "Zstandard 1.5.7"
   ],
-  "previous_validated_source_commit": "9c93feb403b4ca0f96ab5dc63e391c4b3978c57c"
+  "previous_validated_source_commit": "9c93feb403b4ca0f96ab5dc63e391c4b3978c57"
 }

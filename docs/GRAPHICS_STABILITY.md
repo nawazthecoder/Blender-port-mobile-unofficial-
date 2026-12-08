@@ -1,5 +1,35 @@
 # Android graphics stability
 
+## Revision 19 hotfix — Vulkan device-loss aftermath
+
+The EEVEE final-render report records `VK_ERROR_DEVICE_LOST` while waiting for a
+submission timeline. This identifies the failure observed by Blender, not the
+underlying Mali kernel/driver trigger. The available application logs do not
+prove a watchdog timeout, memory exhaustion, or a shader fault.
+
+Source inspection found a second risk after the device is lost: the submission
+worker can query the timeline semaphore again. The existing code explicitly
+warns that some drivers return `UINT64_MAX` after a reset, which can trip an
+assertion. The submission trace also queried the semaphore immediately after
+`vkQueueSubmit`, before latching a `VK_ERROR_DEVICE_LOST` result.
+
+The hotfix:
+- Caches the last timeline value successfully observed before device loss.
+- Treats a failed timeline-counter query or `UINT64_MAX` as device loss and
+  returns the cached value rather than asserting or querying repeatedly.
+- Removes the post-submit timeline query from diagnostic logging.
+- After loss is observed, resets queued render graphs on the CPU side, releases
+  submission waiters, and skips further command recording/submission. Resources
+  newly made discardable remain owned by the device until teardown.
+- Avoids calling `vkDeviceWaitIdle` after a known device loss; the command pool is
+  destroyed directly during submission-thread teardown.
+
+This is **crash containment**, not Vulkan device recovery and not a fix for the
+initial EEVEE/Mali device loss. It does not establish that EEVEE final rendering
+will succeed. The patch must pass the native Android build and still requires
+a physical-device render test before it can be called verified.
+
+
 ## Revision 17 — lightweight Shading entry and device loss
 
 A revision 16 ANR trace records an input-dispatch timeout (10 seconds) and a
