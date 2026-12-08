@@ -56,7 +56,7 @@
     },
     {
       "path": "patches/0023-android-vulkan-timeline-wait-loss.patch",
-      "sha256": "1946456adba1a25f88e1b372c4be550870d143917d6ca3c9f1df1125ca70d26d"
+      "sha256": "a924e62c23ee0276e2571108279555f30da3a471e38ec20f66ed30d6be0b09c6"
     }
   ],
   "host_libraries_commit": "e92f1a54a92c774fbeb0cf51c4652bc510d9a50a",
